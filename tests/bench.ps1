@@ -9,7 +9,9 @@ New-Item -ItemType Directory -Force "$root/runtime/powershell","$root/backend","
 Set-Content "$root/modules/Microsoft.Graph.Authentication/Microsoft.Graph.Authentication.psd1" "# mock"
 Copy-Item target/release/grelay.exe $exe
 Copy-Item target/release/examples/mock.exe "$root/runtime/powershell/pwsh.exe"
-Set-Content "$root/backend/worker.ps1" '# mock'
+foreach ($file in 'worker.ps1','transfer.ps1','transport.ps1') {
+    Set-Content "$root/backend/$file" '# mock'
+}
 function Measure-Call([string]$mode) {
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $exe

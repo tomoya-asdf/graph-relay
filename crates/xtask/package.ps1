@@ -1,4 +1,4 @@
-# Inventory for the full package only. The runtime and module are already verified.
+# 同梱版専用の一覧。ランタイムとモジュールは検証済み。
 param([string]$Stage,[string]$Rid,[string]$Version)
 $ErrorActionPreference = 'Stop'
 $spec = Get-Content -Raw crates/grelay-core/powershell/runtime.json | ConvertFrom-Json

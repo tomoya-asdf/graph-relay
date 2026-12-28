@@ -45,8 +45,8 @@ impl Worker {
             if !browser_login {
                 cmd.creation_flags(CREATE_NO_WINDOW);
             } else if unsafe { GetConsoleWindow() }.is_null() {
-                // WAM needs a parent HWND. A detached Host has no console to
-                // inherit. Only hide a new private console, never the user's.
+                // WAM は親ウィンドウを必要とする。切り離された Host では
+                // 専用コンソールだけを非表示にし、利用者の画面には触れない。
                 cmd.creation_flags(CREATE_NEW_CONSOLE)
                     .args(["-WindowStyle", "Hidden"]);
             }
@@ -101,6 +101,12 @@ impl Worker {
                     return Err(Error::runtime());
                 }
                 let v = J::parse(&s).map_err(|_| Error::runtime())?;
+                if method == "transfer"
+                    && let (Some(done), Some(total)) = (v["progress"].n(), v["total"].n())
+                {
+                    notify(&format!("{done}/{total} bytes"));
+                    continue;
+                }
                 if v.has("device") && method == "login" {
                     notify(v["device"].text()?);
                     continue;
@@ -124,6 +130,9 @@ pub struct Engine {
     binding: J,
 }
 impl Engine {
+    pub fn pinned(&self) -> bool {
+        self.binding["identity"]["cache"].s() == "Process" && self.worker.is_some()
+    }
     pub fn reset(&mut self) {
         self.worker = None;
         self.binding = J::Null
@@ -146,17 +155,24 @@ impl Engine {
         timeout: u64,
         notify: &mut dyn FnMut(&str),
     ) -> Result<J> {
+        let mut p = p;
+        let generation = if op == "delta" {
+            Some(p.take("generation"))
+        } else {
+            None
+        };
         let end = Instant::now() + Duration::from_secs(timeout);
         if op == "doctor" {
             return self.send("doctor", obj!(), end, notify);
         }
-        let _lock = config::lock(&dir.join("session.lock"))?;
-        let mut c = config::load(dir)?;
+        config::migrate(dir)?;
+        let c = config::load(dir)?;
         if op == "profiles" {
             return Ok(config::profiles(&c));
         }
         match op {
-            "graph" => graph::validate(&p)?,
+            "graph" | "delta" => graph::validate(&p)?,
+            "transfer" => graph::path(p["path"].text()?)?,
             "login" => p.only(&["profile", "options", "sessionOnly"])?,
             "status" | "logout" => p.only(&["profile"])?,
             _ => return Err(Error::input("unknown operation")),
@@ -167,13 +183,15 @@ impl Engine {
             c["profile"].text()?
         }
         .to_owned();
-        let file = dir.join("binding.json");
+        let file = config::binding(dir, &profile);
+        let _lock = config::lock(&file.with_extension("lock"))?;
+        let c = config::load(dir)?;
         let b = config::read(&file, J::Null)?;
         if b != self.binding {
             self.reset()
         }
         if b != J::Null && b["profile"].s() != profile {
-            return Err(Error::new(3, "another profile is active; log it out first"));
+            return Err(Error::new(3, "profile binding mismatch"));
         }
         let mut options = c["profiles"][&profile].clone();
         if op == "login" {
@@ -193,14 +211,23 @@ impl Engine {
                 }
                 login.set("sessionOnly", p["sessionOnly"].clone());
             }
+            if options["isolated"].yes() && !login["sessionOnly"].yes() {
+                return Err(Error::input("isolated profile requires a Host session"));
+            }
             self.reset();
             config::save(&file, &J::Null)?;
             let info = self.send("login", login, end, notify)?;
             check_identity(&info, &J::Null)?;
-            let mut profiles = c.take("profiles");
-            profiles.set(&profile, options.clone());
-            c.set("profiles", profiles);
-            config::save(&dir.join("config.json"), &c)?;
+            if options["isolated"].yes() && info["cache"].s() != "Process" {
+                self.reset();
+                return Err(Error::auth());
+            }
+            config::update(dir, |current| {
+                let mut profiles = current.take("profiles");
+                profiles.set(&profile, options.clone());
+                current.set("profiles", profiles);
+                Ok(())
+            })?;
             let epoch = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
@@ -221,8 +248,13 @@ impl Engine {
         if options != b["options"] && op != "logout" {
             return Err(Error::auth());
         }
+        if let Some(g) = generation
+            && (g != b["generation"] || p["method"].s() != "GET")
+        {
+            return Err(Error::auth());
+        }
         let expected = &b["identity"];
-        // A process-scoped identity must never resume from the OS user's cache.
+        // プロセス限定の認証をユーザーの共有キャッシュから復元しない。
         if self.worker.is_none() && expected["cache"].s() == "Process" {
             if op == "logout" {
                 config::save(&file, &J::Null)?;
@@ -234,8 +266,8 @@ impl Engine {
             ));
         }
         if op == "logout" {
-            // Always revoke the local binding even when the official cache
-            // cannot be resumed. Never disconnect an unrelated identity.
+            // SDK の復元に失敗してもローカルの関連付けを解除する。
+            // 別アカウントの接続は解除しない。
             config::save(&file, &J::Null)?;
         }
         if self.worker.is_none() {
@@ -260,9 +292,18 @@ impl Engine {
         }
         if op == "status" {
             let info = self.send("status", J::Null, end, notify)?;
-            check_identity(&info, expected)?;
+            if let Err(e) = check_identity(&info, expected) {
+                self.reset();
+                return Err(e);
+            }
             return Ok(obj!("profile"=>profile,"authenticated"=>true,"context"=>info));
         };
+        if op == "transfer" {
+            let mut request = p;
+            request.set("identity", expected.clone());
+            request.set("generation", b["generation"].text()?);
+            return self.send("transfer", request, end, notify);
+        }
         graph::run(
             p,
             c["retries"].n().unwrap(),
@@ -303,8 +344,8 @@ fn check_identity(v: &J, expected: &J) -> Result<()> {
     {
         return Err(Error::auth());
     }
-    // Personal Graph accounts may have no organization. Only accept an
-    // explicit null paired with a Graph user ID, and pin that state on resume.
+    // 個人アカウントでは組織に所属しない場合がある。
+    // Graph ユーザー ID と明示的な null の組だけを認め、再開時も照合する。
     if !v.has("tenant") || (expected != &J::Null && !expected.has("tenant")) {
         return Err(Error::auth());
     }

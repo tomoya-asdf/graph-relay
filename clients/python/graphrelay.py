@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
-from typing import Any, Mapping
+from typing import Any, Mapping, Iterator
 from urllib.parse import urlencode, quote
 
 
@@ -48,6 +48,7 @@ class GraphRelayClient:
         timeout: int = 60,
         port: int = 47651,
         home: str | os.PathLike | None = None,
+        client: str | None = None,
     ):
         if mode not in ("direct", "host", "rest"):
             raise ValueError("mode must be direct, host or rest")
@@ -57,6 +58,9 @@ class GraphRelayClient:
             raise ValueError("timeout must be 1 to 3600 seconds")
         if type(port) is not int or not 1024 <= port <= 65535:
             raise ValueError("invalid port")
+        if client is not None and (mode != "rest" or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", client)):
+            raise ValueError("client requires REST and a valid name")
+        self.key_file = "api-token.json" if client is None else f"client-{client.encode().hex()}.json"
         self.executable = os.fspath(executable)
         self.mode = mode
         self.profile = profile
@@ -89,7 +93,7 @@ class GraphRelayClient:
 
     def _rest(self, route: str, body: bytes | None) -> bytes:
         try:
-            token = json.loads((self.home / "api-token.json").read_bytes())
+            token = json.loads((self.home / self.key_file).read_bytes())
         except (OSError, ValueError):
             raise GraphRelayError(6, "API key unavailable. Run grelay api start.") from None
         if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{64}", token):
@@ -171,3 +175,44 @@ class GraphRelayClient:
 
     def delete(self, path: str, **options) -> Any:
         return self.request("DELETE", path, **options)
+
+    def _local(self, args: list[str]) -> dict:
+        if self.mode == "rest":
+            raise ValueError("local CLI required")
+        return json.loads(self._cli(args, None))
+
+    def upload(self, path: str, file: str | os.PathLike, *, session: str | None = None) -> dict:
+        if not path.startswith("/"):
+            raise ValueError("relative Graph path required")
+        args = ["upload", path, str(Path(file).absolute()), "--yes"]
+        if session is not None:
+            args.extend(["--session", "--state=" + session])
+        return self._local(args)
+
+    def download(self, path: str, file: str | os.PathLike, *, stream: bool = False) -> dict:
+        if not path.startswith("/"):
+            raise ValueError("relative Graph path required")
+        args = ["download", path, str(Path(file).absolute())]
+        return self._local(args + (["--stream"] if stream else []))
+
+    def host_start(self) -> dict:
+        result = self._local(["host", "start"])
+        self.mode = "host"
+        return result
+
+    def host_stop(self) -> dict:
+        result = self._local(["host", "stop"])
+        self.mode = "direct"
+        return result
+
+    def delta(self, path: str, state: str, *, reset: bool = False) -> Iterator[dict]:
+        if self.mode == "rest" or not path.startswith("/"):
+            raise ValueError("delta requires local CLI and relative Graph path")
+        args = ["delta", path, "--state=" + state, "--one-page"]
+        while True:
+            lines = self._cli(args + (["--reset"] if reset else []), None).splitlines()
+            page = json.loads(lines[0])
+            yield page
+            if page["complete"]:
+                break
+            reset = False

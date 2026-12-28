@@ -1,4 +1,4 @@
-//! Serde handles JSON syntax and number precision. Enforce protocol limits and unique object keys.
+//! JSON 構文と数値精度は Serde に任せ、通信量の上限とキーの一意性を検査する。
 use crate::{Error, Result};
 use serde::{
     Deserializer, Serialize,

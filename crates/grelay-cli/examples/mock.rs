@@ -1,4 +1,4 @@
-//! Standalone test fixture. Never packaged. Run from an isolated mock installation.
+//! 分離したテスト環境用の単体モック。配布物には含めない。
 use grelay_core::{Error, J, obj, reply};
 use std::io::{self, BufRead};
 pub fn main() {
@@ -11,7 +11,7 @@ pub fn main() {
             unsafe extern "system" {
                 fn GetConsoleWindow() -> *mut std::ffi::c_void;
             }
-            // Match the WAM parent requirement without opening a sign-in dialog.
+            // サインイン画面を開かず WAM の親ウィンドウ要件を検査する。
             assert_eq!(
                 unsafe { GetConsoleWindow() }.is_null(),
                 p["deviceCode"].yes()
@@ -30,6 +30,15 @@ pub fn main() {
             ),
             "logout" => Ok(obj!("authenticated"=>false)),
             "graph" => match p["path"].s() {
+                "/items/delta" => Ok(
+                    obj!("status"=>200u64,"body"=>obj!("value"=>vec![J::from("initial")],"@odata.nextLink"=>"https://graph.microsoft.com/v1.0/items/page")),
+                ),
+                "/items/page" => Ok(
+                    obj!("status"=>200u64,"body"=>obj!("value"=>vec![J::from("end")],"@odata.deltaLink"=>"https://graph.microsoft.com/v1.0/items/delta?token=SECRET")),
+                ),
+                "/items/delta?token=SECRET" => Ok(
+                    obj!("status"=>200u64,"body"=>obj!("value"=>vec![J::from("changed")],"@odata.deltaLink"=>"https://graph.microsoft.com/v1.0/items/delta?token=SECRET")),
+                ),
                 "/exit" => std::process::exit(1),
                 "/timeout" => {
                     std::thread::sleep(std::time::Duration::from_secs(10));

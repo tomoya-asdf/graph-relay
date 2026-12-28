@@ -24,3 +24,15 @@ except GraphRelayError as exc:
 - ログインとログアウトは CLI で行います。認証コードや Graph トークンを Python に渡す必要はありません。
 
 [実行例](../examples/python/client.py) では既定プロファイルを使います。必要に応じて `grelay profile use work` を実行してから `python examples/python/client.py C:\Tools\GraphRelay\grelay.exe direct` を試してください。
+
+## ファイルと同期
+
+```python
+graph = GraphRelayClient(r"C:\Tools\GraphRelay\grelay.exe", profile="work", timeout=1800)
+graph.upload("/me/drive/root:/report.bin:/createUploadSession", "report.bin", session="report")
+graph.download("/me/drive/root:/report.bin:/content", "copy.bin", stream=True)
+for page in graph.delta("/me/drive/root/delta", "drive"):
+    print(len(page["value"]))
+```
+
+`host_start()` と `host_stop()` は起動・停止後に mode を更新します。通常の upload、download と delta は Direct と Host、大容量転送は Direct で使います。delta はページ単位で進みます。専用 REST キーは `GraphRelayClient(mode="rest", client="reader")` のように指定します。

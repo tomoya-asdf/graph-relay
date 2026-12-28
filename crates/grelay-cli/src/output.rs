@@ -16,6 +16,18 @@ fn csv(s: &str) -> String {
     format!("\"{prefix}{}\"", s.replace('"', "\"\""))
 }
 pub fn render(v: &J, fmt: &str) -> Result<String> {
+    if fmt == "ascii" {
+        use std::fmt::Write;
+        let mut result = String::new();
+        for unit in v.to_string().encode_utf16() {
+            if unit < 127 {
+                result.push(unit as u8 as char)
+            } else {
+                write!(result, "\\u{unit:04X}").unwrap()
+            }
+        }
+        return Ok(result);
+    }
     if fmt == "json" {
         return Ok(v.to_string());
     }
@@ -35,7 +47,7 @@ pub fn render(v: &J, fmt: &str) -> Result<String> {
         return Err(Error::input("table too large; use JSON"));
     }
     if fmt == "vba" {
-        // Each cell is ASCII on WScript pipes. UTF-16 units preserve all delimiters and Unicode.
+        // WScript のパイプでは各セルを UTF-16 単位で ASCII 化し、区切り文字と Unicode を保つ。
         use std::fmt::Write;
         let mut out = String::new();
         if keys.is_empty() {

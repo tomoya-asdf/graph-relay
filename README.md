@@ -35,6 +35,18 @@ SDK がテナント ID を返さない場合は、`User.Read` を使い接続先
 
 メール本文の読み取りも必要なら、現在のセッションを `.\grelay.exe auth logout` で終了してから `.\grelay.exe auth login --browser --scopes 'User.Read,Mail.Read'` で必要な権限を要求します。組織の設定によって管理者の同意が必要です。
 
+## 0.2 の主な操作
+
+```powershell
+.\grelay.exe host start
+.\grelay.exe auth login --mode host --isolated --profile work --device-code --scopes User.Read,Calendars.Read
+.\grelay.exe calendar today --mode host --profile work --timezone Asia/Tokyo
+```
+
+プロファイルごとに別の Worker が動きます。`--isolated` は認証を Host 内に限定し、終了後は再ログインが必要です。従来の Direct 利用では SDK の CurrentUser キャッシュを使います。
+
+[CLI ガイド](docs/cli.md) に大容量転送の再開、差分取得、定期同期の例があります。配布物の署名付き来歴は GitHub CLI の `gh attestation verify <ダウンロードしたファイル> --repo tomoya-asdf/graph-relay` で確認できます。
+
 ## ランタイム
 
 | 配布形式 | 利用方法 |
@@ -89,6 +101,8 @@ IPC は `grelay host start`、REST は `grelay api start` で有効にします�
 <!-- development -->
 ## ビルドと検証
 
+[変更履歴](CHANGELOG.md) に各バージョンの追加機能と移行時の注意点をまとめています。
+
 ```sh
 cargo fetch --locked
 cargo build --locked -p grelay-cli
@@ -97,6 +111,6 @@ cargo xtask dist --lite --offline
 cargo xtask verify --lite
 ```
 
-Windows x64 では `dist/GraphRelay-0.1.1-lite-win-x64.zip` と `dist/GraphRelay-0.1.1-clients.zip`、各 ZIP の SHA-256 ファイルが生成されます。公式配布元に接続できる環境では `cargo xtask dist` で同梱版を作成し、`cargo xtask verify` で確認できます。どちらの本体にも開発用プロジェクトやサンプルは含めません。
+Windows x64 では `dist/GraphRelay-0.2.0-lite-win-x64.zip` と `dist/GraphRelay-0.2.0-clients.zip`、各 ZIP の SHA-256 ファイルが生成されます。公式配布元に接続できる環境では `cargo xtask dist` で同梱版を作成し、`cargo xtask verify` で確認できます。どちらの本体にも開発用プロジェクトやサンプルは含めません。
 
 開発環境、テスト、配布物の構成については [ビルドと配布](docs/build.md) を参照してください。

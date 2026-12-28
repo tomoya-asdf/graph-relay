@@ -27,7 +27,7 @@ cargo xtask test
 | `cargo xtask verify [--lite]` | 対応する本体と clients のチェックサムを検証。展開した実行ファイルで同梱版は doctor、Lite は GET のドライランを実行 |
 | `cargo xtask clean` | 作業用 `target/relay-stage` を削除 |
 
-ビルドは各ネイティブ環境のリリース設定です。成果物は `dist/GraphRelay-0.1.1-[lite-]<rid>` と `dist/GraphRelay-0.1.1-clients` です。Windows は ZIP、他の OS は tar.gz で、それぞれ `.sha256` が付きます。再ビルド時に同名のアーカイブを更新します。
+ビルドは各ネイティブ環境のリリース設定です。成果物は `dist/GraphRelay-0.2.0-[lite-]<rid>` と `dist/GraphRelay-0.2.0-clients` です。Windows は ZIP、他の OS は tar.gz で、それぞれ `.sha256` が付きます。再ビルド時に同名のアーカイブを更新します。
 
 本体は実行ファイル、README、LICENSE と利用ガイドを収録します。同梱版には動作に必要なワーカー、モジュール、ランタイム、ハッシュ一覧、第三者の通知も入ります。クライアントは Python と VBA、サンプルは言語別フォルダに分けて clients アーカイブに収録します。開発用の Cargo プロジェクト、ビルドツール、テスト、ローカル設定は配布しません。
 
@@ -42,7 +42,7 @@ Windows では `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File te
 - `cargo xtask test` は実アカウントを使わずに Rust の単体試験とモックによる結合試験を実行します。
 - PowerShell 7 で `./tests/worker.ps1` と `./tests/install-module.ps1` を実行すると、認証の照合処理とモジュールの検証処理を確認できます。
 - Windows で Direct と Host の処理時間を比較する場合は `cargo build --locked -p grelay-cli --release --bins --examples` の後に `./tests/bench.ps1 -Count 25` を実行します。モックを利用するため、Microsoft Graph の通信時間は含みません。
-- 実アカウントの確認には、ログアウト済みのテスト専用環境で `./tests/live.ps1 -Exe <実行ファイルの絶対パス>` を実行します。`-DeviceCode` でデバイスコード認証を選べます。Direct と Host で本人の ID を照合し、終了時にログアウトします。
+- 実アカウントの確認には、絶対パスの GRELAY_HOME を設定したログアウト済みのテスト専用環境で `./tests/live.ps1 -Exe <実行ファイルの絶対パス>` を実行します。`-DeviceCode` でデバイスコード認証を選べます。Direct と Host で本人の ID を照合し、終了時にログアウトします。
 
 ## 取得と検証
 
@@ -63,7 +63,7 @@ Windows では `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File te
 | linux-x64 / linux-arm64 | glibc 用 tar.gz | [ディストリビューションごとの依存](https://learn.microsoft.com/powershell/scripting/install/install-powershell-on-linux)、OpenSSL・ICU・CA 証明書、Secret Service。musl 版は含みません |
 | osx-x64 / osx-arm64 | tar.gz | 対応 macOS、Keychain、実行権限、Gatekeeper と署名要件 |
 
-PowerShell には .NET が含まれます。Windows では同梱スクリプトを起動するプロセス単位で RemoteSigned を指定します。端末全体の設定は変更しません。組織のポリシーやインターネット由来のファイルの署名要件によって実行できない場合があります。署名・公証は未実装です。
+PowerShell には .NET が含まれます。Windows では同梱スクリプトを起動するプロセス単位で RemoteSigned を指定します。端末全体の設定は変更しません。組織のポリシーやインターネット由来のファイルの署名要件によって実行できない場合があります。GitHub Actions は各アーカイブと SHA256SUMS に署名付き来歴を発行します。OS 固有の Authenticode 署名・公証は含みません。
 
 ## ライセンスと CI
 
@@ -79,3 +79,14 @@ PowerShell には .NET が含まれます。Windows では同梱スクリプト�
 `.github/workflows/ci.yml` は Windows と Ubuntu の x64・ARM64 の4環境で書式、Clippy、Cargo 依存の取得元とライセンス宣言、テスト、パッケージ生成、再展開後の確認を行う設定です。PR と main への push、手動実行、`v*` タグが対象です。タグの場合は全ビルド成功後に GitHub Releases へ登録します。利用可能な [GitHub ホステッドランナー](https://docs.github.com/actions/reference/runners/github-hosted-runners) はリポジトリ種別や契約に依存します。Microsoft アカウントの資格情報は CI に登録しません。
 
 GitHub Releases には各環境の Lite 版と同梱版、共通の clients ZIP、全アーカイブの `SHA256SUMS` を掲載します。各 `.sha256` を集約し、公開前に `sha256sum --check --strict SHA256SUMS` を実行します。macOS のビルド用コードは残していますが、通常の CI とリリースの対象外です。
+
+## 統合検証と署名
+
+`cargo xtask test all` は Rust、PowerShell、モック CLI、Python を順番に実行します。pwsh と python は GRELAY_PWSH と GRELAY_PYTHON で指定できます。Windows 固有の Explorer 検査と実 SDK 検査は配布物の展開後に CI で行います。
+
+- `cargo xtask test bench` は共通モックで Direct と Host の初回、20回の中央値、95パーセンタイルをマイクロ秒で出力します。
+- `cargo xtask test audit` は cargo-audit で Cargo.lock を検査します。
+- `cargo xtask test coverage` は cargo-llvm-cov と llvm-tools-preview で target/lcov.info を生成します。
+- `cargo xtask test live ABSOLUTE_EXE [--device-code]` は専用ユーザーと GRELAY_HOME を用意して実行します。
+
+タグ公開では Actions が GitHub の OIDC を使って配布ファイルに署名付きの来歴を発行します。`gh attestation verify GraphRelay-0.2.0-lite-win-x64.zip --repo tomoya-asdf/graph-relay` で発行元と内容を照合します。ローカル成果物のチェックサムは破損検査用です。

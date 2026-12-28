@@ -17,7 +17,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 license = "MIT"
 edition = "2024"
 rust-version = "1.89"

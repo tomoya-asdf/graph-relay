@@ -1,4 +1,5 @@
 """Run after cargo build -p grelay-cli --bins --example mock."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -24,9 +25,9 @@ class TestClient(unittest.TestCase):
             worker.parent.mkdir(parents=True)
             shutil.copy(ROOT / "target/debug" / exe.name, exe)
             shutil.copy(ROOT / "target/debug/examples" / ("mock" + ext), worker)
-            for f in ["backend/worker.ps1",
+            for f in ["backend/worker.ps1", "backend/transport.ps1", "backend/transfer.ps1",
                       "modules/Microsoft.Graph.Authentication/Microsoft.Graph.Authentication.psd1"]:
-                (base / f).parent.mkdir(parents=True)
+                (base / f).parent.mkdir(parents=True, exist_ok=True)
                 (base / f).touch()
 
             def cli(*args):
@@ -38,8 +39,21 @@ class TestClient(unittest.TestCase):
                 port = s.getsockname()[1]
             cli("config", "set", "port", str(port))
             cli("auth", "login", "--profile", "work", "--device-code")
+            (home / "clients.json").write_text(json.dumps({"reader": {"profile":"work","methods":["GET"],"paths":["/me"]}}))
             cli("api", "start")
             try:
+                reader = GraphRelayClient(exe, mode="rest", client="reader", home=home, port=port)
+                self.assertEqual(reader.get("/me")["name"], "日本語")
+                for method, path in [("GET", "/me/messages"), ("POST", "/me"), ("GET", "/me?$expand=messages")]:
+                    with self.assertRaises(GraphRelayError) as denied:
+                        reader.request(method, path)
+                    self.assertEqual(denied.exception.code, 3)
+                local = GraphRelayClient(exe, mode="host", home=home, port=port, profile="work")
+                self.assertEqual(len(list(local.delta("/items/delta", "items"))), 2)
+                self.assertEqual(next(local.delta("/items/delta", "items"))["value"], ["changed"])
+                data = base / "bytes.bin"
+                local.download("/file", data)
+                self.assertEqual(local.upload("/file", data)["upload"], "0061ff")
                 for mode in ("direct", "host", "rest"):
                     with self.subTest(mode=mode):
                         client = GraphRelayClient(exe, profile="work", home=home, port=port, mode=mode)

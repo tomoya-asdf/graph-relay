@@ -1,4 +1,4 @@
-//! Local, user-only byte pipes. Use a fresh unpredictable name for each host.
+//! 利用ユーザー専用のローカルパイプ。Host 起動ごとに名前をランダム生成する。
 use super::*;
 use std::{
     ffi::c_void,
@@ -61,7 +61,7 @@ pub fn random(b: &mut [u8]) -> Result<()> {
     Ok(())
 }
 fn dacl() -> Result<Vec<u16>> {
-    // TOKEN_USER starts with a SID pointer. The buffer remains live through conversion.
+    // TOKEN_USER の先頭は SID ポインター。変換が終わるまでバッファを保持する。
     unsafe {
         let mut token = null_mut();
         if OpenProcessToken(GetCurrentProcess(), 8, &mut token) == 0 {
@@ -99,7 +99,7 @@ pub fn write_key(path: &Path, key: &str) -> Result<()> {
     let mut file = File::create_new(&tmp)?;
     let wide: Vec<u16> = tmp.as_os_str().encode_wide().chain([0]).collect();
     let sec = dacl()?;
-    // Set a protected user-only DACL while the file is still empty.
+    // ファイルが空の段階で、本人だけに許可する継承保護付き DACL を設定する。
     let ok = unsafe {
         let mut sd = null_mut();
         if ConvertStringSecurityDescriptorToSecurityDescriptorW(

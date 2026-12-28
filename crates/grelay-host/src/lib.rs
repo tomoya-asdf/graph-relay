@@ -1,6 +1,7 @@
 mod http;
 mod ipc;
-use grelay_core::{Error, J, Result, bounded, config, obj, reply, worker::Engine};
+mod pool;
+use grelay_core::{Error, J, Result, bounded, config, obj, reply};
 pub use ipc::call;
 use std::{
     fs,
@@ -29,8 +30,8 @@ fn start(dir: &Path) -> Result<J> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // The terminal or the calling application may have supplied inheritable
-        // anonymous pipes. Stdio::null alone can leave those handles inherited.
+        // 端末や呼び出し元が継承可能な匿名パイプを渡した場合、
+        // Stdio::null だけではハンドルの継承を防げない。
         unsafe extern "system" {
             fn GetStdHandle(kind: u32) -> *mut std::ffi::c_void;
             fn SetHandleInformation(handle: *mut std::ffi::c_void, mask: u32, flags: u32) -> i32;
@@ -95,12 +96,12 @@ pub fn manage(dir: &Path, what: &str, action: &str) -> Result<J> {
 }
 struct Host<'a> {
     dir: &'a Path,
-    engine: Engine,
+    pool: pool::Pool,
     api: Option<http::Api>,
     stop: bool,
 }
 impl Host<'_> {
-    fn handle(&mut self, mut req: J, s: &mut ipc::Stream) -> Result<J> {
+    fn handle(&mut self, mut req: J, stream: &mut Option<ipc::Stream>) -> Result<J> {
         req.only(&["jsonrpc", "id", "method", "params", "timeout"])?;
         if req["jsonrpc"].s() != "2.0"
             || !(matches!(req["id"], J::Str(_)) || req["id"].n().is_some())
@@ -127,6 +128,9 @@ impl Host<'_> {
                 );
             }
             "host.stop" => {
+                if self.pool.busy() {
+                    return Err(Error::host());
+                }
                 self.stop = true;
                 return Ok(obj!("running"=>false));
             }
@@ -137,10 +141,25 @@ impl Host<'_> {
             }
             "api.stop" => self.api = None,
             "api.status" => (),
-            op @ ("login" | "logout" | "status" | "profiles" | "graph") => {
-                return self.engine.execute(self.dir, op, p, timeout, &mut |line| {
-                    let _ = writeln!(s, "{}", obj!("device"=>line));
-                });
+            op @ ("login" | "logout" | "status" | "profiles" | "graph" | "delta") => {
+                let dir = self.dir.to_owned();
+                let id = req["id"].clone();
+                let op = op.to_owned();
+                let mut socket = stream.as_ref().unwrap().try_clone()?;
+                let queued = Instant::now();
+                self.pool.submit(self.dir, p, move |engine, p| {
+                    let result = if queued.elapsed() >= Duration::from_secs(1) {
+                        Err(Error::host())
+                    } else {
+                        engine.execute(&dir, &op, p, timeout, &mut |line| {
+                            let _ = writeln!(socket, "{}", obj!("device"=>line));
+                        })
+                    };
+                    let _ = writeln!(socket, "{}", reply(id, result));
+                    ipc::finish(&socket);
+                })?;
+                stream.take();
+                return Ok(J::Null);
             }
             _ => return Err(Error::input("unknown RPC method")),
         }
@@ -156,7 +175,7 @@ fn serve(dir: &Path) -> Result<J> {
     let idle = Duration::from_secs(c["idle"].n().unwrap());
     let mut host = Host {
         dir,
-        engine: Engine::default(),
+        pool: pool::Pool::default(),
         api: None,
         stop: false,
     };
@@ -180,31 +199,34 @@ fn serve(dir: &Path) -> Result<J> {
         }
     });
     let mut last = Instant::now();
-    while !host.stop && (idle.is_zero() || last.elapsed() < idle) {
-        if let Ok((mut s, r, queued)) = rx.recv_timeout(TICK) {
+    while !host.stop && (host.pool.busy() || idle.is_zero() || last.elapsed() < idle) {
+        if let Ok((s, r, queued)) = rx.recv_timeout(TICK) {
             let id = r.as_ref().map_or(J::Null, |q| q["id"].clone());
+            let mut stream = Some(s);
             let result = r.and_then(|q| {
                 if queued.elapsed() > Duration::from_secs(1) {
                     Err(Error::host())
                 } else {
-                    host.handle(q, &mut s)
+                    host.handle(q, &mut stream)
                 }
             });
             if result.is_ok() {
                 last = Instant::now()
             }
-            let response = reply(id, result);
-            let writer = thread::spawn(move || {
-                let _ = writeln!(s, "{response}");
-                ipc::finish(&s);
-            });
-            if host.stop {
-                let _ = writer.join();
-                break;
+            if let Some(mut s) = stream {
+                let response = reply(id, result);
+                let writer = thread::spawn(move || {
+                    let _ = writeln!(s, "{response}");
+                    ipc::finish(&s);
+                });
+                if host.stop {
+                    let _ = writer.join();
+                    break;
+                }
             }
         }
         if let Some(api) = &mut host.api
-            && api.poll(dir, &mut host.engine, c["timeout"].n().unwrap())
+            && api.poll(dir, &mut host.pool, c["timeout"].n().unwrap())
         {
             last = Instant::now()
         }

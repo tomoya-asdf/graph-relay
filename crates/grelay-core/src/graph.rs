@@ -26,7 +26,7 @@ pub fn path(s: &str) -> Result<()> {
     if parsed.origin() != base.origin() || parsed.fragment().is_some() {
         return Err(bad);
     }
-    // Check the original path before URL normalization can remove dot segments.
+    // URL 正規化でドットセグメントが消える前に元のパスを検査する。
     let p = s.split('?').next().unwrap().to_ascii_lowercase();
     if p.contains("://")
         || p.contains("%5c")
@@ -173,14 +173,14 @@ pub fn next(url: &str, ver: &str) -> Result<String> {
     Ok(p.to_owned())
 }
 pub fn retry(method: &str, status: u64, attempt: u64, max: u64, after: Option<u64>) -> Option<u64> {
-    if method != "GET" || attempt >= max || !matches!(status, 429 | 503 | 504) {
+    if method != "GET" || attempt >= max || !matches!(status, 408 | 429 | 502 | 503 | 504) {
         return None;
     }
-    Some(after.unwrap_or(1 << attempt))
+    Some(after.unwrap_or(1 << attempt.min(6)).max(1))
 }
-// Graph responses can include credentials for a different resource. Never
-// expose common token and preauthenticated URL fields on a relay interface.
-fn redact(v: &mut J) {
+// Graph 応答に別のリソースの資格情報が含まれる場合がある。
+// トークンや事前認証 URL の既知のフィールドは中継しない。
+pub fn redact(v: &mut J) {
     match v {
         J::Object(m) => {
             for (k, val) in m {
@@ -195,6 +195,11 @@ fn redact(v: &mut J) {
                         | "@microsoft.graph.downloadurl"
                         | "uploadurl"
                         | "authorization"
+                        | "client_secret"
+                        | "id_token"
+                        | "password"
+                        | "secret"
+                        | "token"
                 ) {
                     *val = J::from("[redacted]");
                 } else {

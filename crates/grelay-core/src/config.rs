@@ -106,7 +106,10 @@ pub fn name(s: &str) -> Result<&str> {
     Ok(s)
 }
 pub fn validate_profile(v: &J) -> Result<()> {
-    v.only(&["scopes", "clientId", "tenant", "deviceCode"])?;
+    v.only(&["scopes", "clientId", "tenant", "deviceCode", "isolated"])?;
+    if v.has("isolated") && !matches!(v["isolated"], J::Bool(_)) {
+        return Err(Error::input("invalid isolation flag"));
+    }
     let scopes = v["scopes"].arr()?;
     if scopes.is_empty() || scopes.len() > 100 || !matches!(v["deviceCode"], J::Bool(_)) {
         return Err(Error::input("invalid scopes or deviceCode"));
@@ -168,8 +171,23 @@ pub fn load(dir: &Path) -> Result<J> {
     validate(&c)?;
     Ok(c)
 }
+fn settings_lock(dir: &Path) -> Result<File> {
+    // 別プロファイルのログイン完了時にも設定の更新を失わない。
+    let mut attempts = 0;
+    let _lock = loop {
+        match lock(&dir.join("session.lock")) {
+            Ok(file) => break file,
+            Err(e) if e.code == 6 && attempts < 50 => {
+                attempts += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    Ok(_lock)
+}
 pub fn update(dir: &Path, f: impl FnOnce(&mut J) -> Result<()>) -> Result<J> {
-    let _lock = lock(&dir.join("session.lock"))?;
+    let _lock = settings_lock(dir)?;
     let mut c = load(dir)?;
     f(&mut c)?;
     validate(&c)?;
@@ -178,4 +196,30 @@ pub fn update(dir: &Path, f: impl FnOnce(&mut J) -> Result<()>) -> Result<J> {
 }
 pub fn profiles(c: &J) -> J {
     obj!("active"=>c["profile"].clone(),"profiles"=>c["profiles"].map().unwrap().keys().cloned().map(J::from).collect::<Vec<_>>())
+}
+
+/// 大文字小文字を区別しないファイルシステムでも衝突しない名前。
+pub fn key(name: &str) -> String {
+    name.as_bytes().iter().map(|b| format!("{b:02x}")).collect()
+}
+pub fn binding(dir: &Path, profile: &str) -> PathBuf {
+    dir.join(format!("binding-{}.json", key(profile)))
+}
+pub fn migrate(dir: &Path) -> Result<()> {
+    let old = dir.join("binding.json");
+    if !old.exists() {
+        return Ok(());
+    }
+    let _lock = settings_lock(dir)?;
+    let record = read(&old, J::Null)?;
+    if record != J::Null {
+        let dest = binding(dir, name(record["profile"].text()?)?);
+        if dest.exists() {
+            return Err(Error::new(3, "conflicting legacy session"));
+        }
+        fs::rename(old, dest)?;
+    } else if old.exists() {
+        fs::remove_file(old)?
+    }
+    Ok(())
 }

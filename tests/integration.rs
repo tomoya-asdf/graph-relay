@@ -9,68 +9,8 @@ use std::{
     process::{Command, Output},
     time::Duration,
 };
-struct App {
-    dir: PathBuf,
-}
-impl App {
-    fn install() -> Self {
-        let dir = env::temp_dir().join(format!("gr-{}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
-        fs::create_dir_all(dir.join("runtime/powershell")).unwrap();
-        fs::create_dir(dir.join("backend")).unwrap();
-        fs::create_dir_all(dir.join("modules/Microsoft.Graph.Authentication")).unwrap();
-        fs::write(
-            dir.join("modules/Microsoft.Graph.Authentication/Microsoft.Graph.Authentication.psd1"),
-            "",
-        )
-        .unwrap();
-        fs::write(dir.join("backend/worker.ps1"), "").unwrap();
-        fs::copy(
-            env!("CARGO_BIN_EXE_grelay"),
-            dir.join(format!("grelay{}", env::consts::EXE_SUFFIX)),
-        )
-        .unwrap();
-        fs::copy(
-            env::current_exe().unwrap(),
-            dir.join(format!(
-                "runtime/powershell/pwsh{}",
-                env::consts::EXE_SUFFIX
-            )),
-        )
-        .unwrap();
-        Self { dir }
-    }
-    fn cmd(&self) -> Command {
-        let mut c = Command::new(self.dir.join(format!("grelay{}", env::consts::EXE_SUFFIX)));
-        c.env("GRELAY_HOME", self.dir.join("data"))
-            .env_remove("MOCK_MISMATCH");
-        c
-    }
-    fn raw(&self, args: &[&str]) -> Output {
-        self.cmd().args(args).output().unwrap()
-    }
-    fn ok(&self, args: &[&str]) -> J {
-        let r = self.raw(args);
-        assert!(
-            r.status.success(),
-            "{args:?} {:?}",
-            String::from_utf8_lossy(&r.stderr)
-        );
-        J::parse(std::str::from_utf8(&r.stdout).unwrap()).unwrap()
-    }
-    fn fail(&self, args: &[&str], code: i32) {
-        let r = self.raw(args);
-        assert_eq!(r.status.code(), Some(code), "{args:?} {r:?}");
-        assert!(r.stdout.is_empty());
-        assert!(!String::from_utf8_lossy(&r.stderr).contains("SECRET"))
-    }
-}
-impl Drop for App {
-    fn drop(&mut self) {
-        let _ = self.raw(&["host", "stop"]);
-        let _ = fs::remove_dir_all(&self.dir);
-    }
-}
+mod support;
+use support::App;
 fn http(port: u16, token: &str, extra: &str, body: &str) -> String {
     let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -101,7 +41,7 @@ fn test_lite(app: &App) {
     let doctor = run(&["doctor"]);
     let err = J::parse(std::str::from_utf8(&doctor.stderr).unwrap()).unwrap();
     assert_eq!(doctor.status.code(), Some(5));
-    assert_eq!(err["error"]["data"]["missing"].arr().unwrap().len(), 3);
+    assert_eq!(err["error"]["data"]["missing"].arr().unwrap().len(), 5);
     assert!(!home.join("downloads").exists());
     let missing = run(&["runtime", "install", "--offline"]);
     assert_eq!(missing.status.code(), Some(5));
@@ -113,12 +53,14 @@ fn test_lite(app: &App) {
     assert_eq!(bad.status.code(), Some(5));
     assert!(String::from_utf8_lossy(&bad.stderr).contains("SHA256 mismatch"));
     assert!(!home.join("binding.json").exists());
-    // Populate the Lite cache with the mock worker.
+    // モック Worker を Lite 版のキャッシュへ配置する。
     let cached = PathBuf::from(err["error"]["data"]["directory"].text().unwrap());
     assert!(cached.starts_with(&home));
     for file in [
         format!("runtime/powershell/pwsh{}", env::consts::EXE_SUFFIX),
         "backend/worker.ps1".into(),
+        "backend/transfer.ps1".into(),
+        "backend/transport.ps1".into(),
         "modules/Microsoft.Graph.Authentication/Microsoft.Graph.Authentication.psd1".into(),
     ] {
         let dst = cached.join(&file);
@@ -138,7 +80,30 @@ fn main() {
         return mock::main();
     }
     let a = App::install();
-    test_lite(&a);
+    if env::var_os("GRELAY_BENCH").is_some() {
+        a.ok(&["auth", "login", "--device-code"]);
+        a.ok(&["host", "start"]);
+        for mode in ["direct", "host"] {
+            let mut samples = Vec::new();
+            for _ in 0..21 {
+                let begin = std::time::Instant::now();
+                a.ok(&["get", "/me", "--mode", mode]);
+                samples.push(begin.elapsed().as_micros() as u64)
+            }
+            let cold = samples.remove(0);
+            samples.sort();
+            println!(
+                "{}",
+                obj!("mode"=>mode,"coldUs"=>cold,"medianUs"=>samples[10],"p95Us"=>samples[18])
+            );
+        }
+        return;
+    }
+    std::thread::scope(|scope| {
+        scope.spawn(|| test_lite(&a));
+        let isolated = App::install();
+        assert!(!isolated.ok(&["auth", "status"])["authenticated"].yes());
+    });
     assert!(a.ok(&["runtime", "install", "--offline"])["fixture"].yes());
     assert!(!a.ok(&["auth", "status"])["authenticated"].yes());
     a.fail(&["get", "/me", "--mode", "host"], 6);
@@ -155,6 +120,10 @@ fn main() {
     ]);
     assert_eq!(login["context"]["authType"].s(), "Delegated");
     a.fail(&["get", "/me"], 3);
+    // 旧版のデータを再現し、次回アクセスで移行を確認する。
+    let state = a.dir.join("data");
+    let work = grelay_core::config::binding(&state, "work");
+    fs::rename(&work, state.join("binding.json")).unwrap();
     a.ok(&["profile", "use", "work"]);
     assert_eq!(
         a.ok(&["auth", "status"])["context"]["authType"].s(),
@@ -169,6 +138,39 @@ fn main() {
             .status
             .code(),
         Some(3)
+    );
+    assert!(work.exists() && !state.join("binding.json").exists());
+    let folder = a.dir.join("changes");
+    fs::create_dir(&folder).unwrap();
+    let sync = [
+        "sync",
+        "/items/delta",
+        "--state",
+        "calendar",
+        "--directory",
+        folder.to_str().unwrap(),
+    ];
+    assert_eq!(a.ok(&sync)["pages"].n(), Some(2));
+    assert_eq!(a.ok(&sync)["items"].n(), Some(1));
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 3);
+    for file in fs::read_dir(&folder).unwrap() {
+        assert!(
+            !fs::read_to_string(file.unwrap().path())
+                .unwrap()
+                .contains("SECRET")
+        );
+    }
+    a.fail(&["sync", "/other/delta", "--state", "calendar"], 2);
+    a.fail(
+        &[
+            "sync",
+            "/items/delta",
+            "--state",
+            "calendar",
+            "--interval",
+            "0",
+        ],
+        2,
     );
     let first = a.ok(&["get", "/me"]);
     assert_eq!(first["name"].s(), "日本語");
@@ -233,6 +235,27 @@ fn main() {
     let get = ["get", "/me", "--mode", "host"];
     let h = a.ok(&get);
     assert_eq!(a.ok(&get)["pid"], h["pid"]);
+    a.ok(&[
+        "auth",
+        "login",
+        "--profile",
+        "Work",
+        "--mode",
+        "host",
+        "--isolated",
+        "--device-code",
+    ]);
+    let other = ["get", "/me", "--profile", "Work", "--mode", "host"];
+    let second = a.ok(&other);
+    assert_ne!(h["pid"], second["pid"]);
+    std::thread::scope(|s| {
+        let slow = s.spawn(|| a.fail(&["get", "/timeout", "--mode", "host", "--timeout", "2"], 7));
+        std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(a.ok(&other)["pid"], second["pid"]);
+        assert!(!slow.is_finished());
+    });
+    a.ok(&["auth", "logout", "--mode", "host", "--profile", "Work"]);
+    a.ok(&get);
     a.fail(&["get", "/exit", "--mode", "host"], 5);
     assert_ne!(a.ok(&get)["pid"], h["pid"]);
     a.fail(&["get", "/timeout", "--timeout", "1", "--mode", "host"], 7);

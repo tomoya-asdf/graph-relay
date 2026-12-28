@@ -1,27 +1,32 @@
+mod jobs;
 mod output;
 use grelay_core::{Error, J, LIMIT, Result, bounded, config, graph, limited, obj, worker::Engine};
 use std::{
     fs::{self, File},
     io::{self, IsTerminal, Write},
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::Instant,
 };
-const COMMANDS: &str = "auth profile get post patch put delete request batch upload download mail calendar drive todo host api config runtime doctor completion version";
+const COMMANDS: &str = "auth profile get post patch put delete request batch upload download delta sync mail calendar drive todo host api config runtime doctor completion version";
 const HELP: &str = r#"GraphRelay - Microsoft Graph CLI
   grelay auth login [--device-code|--browser] [--client-id ID] [--tenant ID] [--scopes A,B]
-                    [--mode host --session-only]
+                    [--mode host --session-only] [--isolated|--shared-cache]
   grelay auth status|logout
   grelay profile list|show NAME|use NAME
   grelay get|post|patch|put|delete PATH [--body FILE|-] [--header NAME:VALUE] [--query KEY=VALUE]
   grelay get -                    read a UTF-8 path from stdin without a newline
   grelay request --body FILE|-    grelay batch --body FILE|-
   grelay upload PATH FILE         grelay download PATH FILE
+  grelay upload PATH/createUploadSession FILE --session --state NAME --yes
+  grelay download PATH/content FILE --stream
+  grelay delta PATH --state NAME [--reset]    grelay sync PATH --state NAME [--interval SECONDS]
+  grelay calendar today|week --timezone UTC|local|Asia/Tokyo
   grelay mail list [--unread]     grelay calendar today|week   grelay drive ls   grelay todo list
   grelay host start|stop|status|restart    grelay api start|status|stop
   grelay config show|set KEY VALUE         grelay doctor
   grelay runtime install [--offline]
   grelay completion bash|zsh|fish|powershell
   --mode direct|host  --profile NAME  --timeout SECONDS  --all  --beta  --dry-run
-  --yes  --non-interactive  --output json|csv|table|vba  --out FILE  --verbose  --version
+  --yes  --non-interactive  --output json|ascii|csv|table|vba  --out FILE  --verbose  --version
 "#;
 struct Args {
     pos: Vec<String>,
@@ -39,10 +44,16 @@ impl Args {
             .disable_version_flag(true)
             .arg(Arg::new("pos").num_args(0..).action(ArgAction::Append));
         for key in [
+            "stream",
+            "one-page",
+            "session",
+            "reset",
             "all",
             "device-code",
             "browser",
             "session-only",
+            "isolated",
+            "shared-cache",
             "beta",
             "dry-run",
             "yes",
@@ -56,6 +67,10 @@ impl Args {
             command = command.arg(Arg::new(key).long(key).action(ArgAction::SetTrue));
         }
         for key in [
+            "timezone",
+            "state",
+            "interval",
+            "directory",
             "mode",
             "profile",
             "client-id",
@@ -162,13 +177,10 @@ impl Args {
             ("calendar", span @ ("today" | "week")) => (
                 "GET".into(),
                 calendar(
-                    SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_secs()
-                        / 86400,
+                    jiff::Zoned::now(),
                     span == "week",
-                ),
+                    self.get("--timezone").unwrap_or("UTC"),
+                )?,
             ),
             ("get", "-") => {
                 let input = limited(io::stdin().lock(), 16384)?;
@@ -216,46 +228,34 @@ impl Args {
         Ok(p)
     }
 }
-fn calendar(day: u64, week: bool) -> String {
-    fn iso(mut days: u64) -> String {
-        let mut y = 1970;
-        loop {
-            let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
-            for (m, n) in [
-                31,
-                if leap { 29 } else { 28 },
-                31,
-                30,
-                31,
-                30,
-                31,
-                31,
-                30,
-                31,
-                30,
-                31,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if days < n {
-                    return format!("{y}-{:02}-{:02}T00:00:00Z", m + 1, days + 1);
-                }
-                days -= n
-            }
-            y += 1
-        }
-    }
-    let start = if week {
-        day.saturating_sub((day + 3) % 7)
+fn calendar(now: jiff::Zoned, week: bool, zone: &str) -> Result<String> {
+    use jiff::ToSpan;
+    let bad = |_| Error::input("invalid time zone or calendar date");
+    let now = if zone == "local" {
+        now
     } else {
-        day
+        now.in_tz(zone).map_err(bad)?
     };
-    format!(
+    let back = if week {
+        now.weekday().to_monday_zero_offset()
+    } else {
+        0
+    };
+    let start = now
+        .checked_sub(back.days())
+        .map_err(bad)?
+        .start_of_day()
+        .map_err(bad)?;
+    let end = start
+        .checked_add(if week { 7.days() } else { 1.day() })
+        .map_err(bad)?
+        .start_of_day()
+        .map_err(bad)?;
+    Ok(format!(
         "/me/calendarView?startDateTime={}&endDateTime={}",
-        iso(start),
-        iso(start + if week { 7 } else { 1 })
-    )
+        start.timestamp(),
+        end.timestamp()
+    ))
 }
 fn confirm(a: &Args) -> Result<()> {
     if a.has("--yes") {
@@ -275,6 +275,9 @@ fn confirm(a: &Args) -> Result<()> {
     }
 }
 fn run(a: &Args) -> Result<J> {
+    if a.has("--stream") || a.has("--session") {
+        return jobs::transfer(a);
+    }
     if a.has("--dry-run") {
         let p = a.graph()?;
         return Ok(
@@ -302,6 +305,9 @@ fn run(a: &Args) -> Result<J> {
     } else {
         c["timeout"].n().unwrap()
     };
+    if matches!(a.at(0), "delta" | "sync") {
+        return jobs::sync(a, &dir, &c, mode, timeout);
+    }
     let mut p = obj!();
     a.profile(&mut p)?;
     let op = match (a.at(0), a.at(1)) {
@@ -357,6 +363,21 @@ fn run(a: &Args) -> Result<J> {
                     p.set("sessionOnly", true);
                 }
                 let mut options = obj!();
+                if a.has("isolated") && a.has("shared-cache") {
+                    return Err(Error::input("choose one cache policy"));
+                }
+                if a.has("isolated") || a.has("shared-cache") {
+                    options.set("isolated", a.has("isolated"))
+                }
+                let name = a.get("profile").unwrap_or(c["profile"].s());
+                if a.has("isolated")
+                    || (!a.has("shared-cache") && c["profiles"][name]["isolated"].yes())
+                {
+                    if mode != "host" {
+                        return Err(Error::input("isolated profile requires --mode host"));
+                    }
+                    p.set("sessionOnly", true);
+                }
                 if a.has("--browser") && a.has("--device-code") {
                     return Err(Error::input("choose a login method"));
                 }
@@ -435,10 +456,21 @@ fn main() {
 }
 fn entry() -> Result<()> {
     let a = Args::parse_from(std::env::args_os())?;
+    if (a.has("timezone") && a.at(0) != "calendar")
+        || (a.has("state") && !matches!(a.at(0), "delta" | "sync") && !a.has("session"))
+        || ((a.has("directory") || a.has("interval")) && a.at(0) != "sync")
+        || (a.has("one-page") && a.at(0) != "delta")
+        || (a.has("reset") && !matches!(a.at(0), "delta" | "sync"))
+        || (matches!(a.at(0), "sync" | "delta") && a.get("output").is_some_and(|fmt| fmt != "json"))
+    {
+        return Err(Error::input("invalid option for command"));
+    }
     if a.at(0) == "get" && a.at(1) == "-" && a.get("--body") == Some("-") {
         return Err(Error::input("cannot read both path and body from stdin"));
     }
-    if a.has("--session-only") && (a.at(0), a.at(1)) != ("auth", "login") {
+    if (a.has("--session-only") || a.has("isolated") || a.has("shared-cache"))
+        && (a.at(0), a.at(1)) != ("auth", "login")
+    {
         return Err(Error::input("--session-only applies only to auth login"));
     }
     if a.has("--version") || a.at(0) == "version" {
@@ -465,7 +497,7 @@ fn entry() -> Result<()> {
         return Ok(());
     }
     let fmt = a.get("--output").unwrap_or("json");
-    if !matches!(fmt, "json" | "csv" | "table" | "vba") {
+    if !matches!(fmt, "json" | "ascii" | "csv" | "table" | "vba") {
         return Err(Error::input("invalid output"));
     }
     let value = run(&a)?;
@@ -479,10 +511,25 @@ fn entry() -> Result<()> {
 }
 #[test]
 fn dates() {
-    assert!(calendar(19782, false).contains("2024-02-29"));
-    assert!(calendar(19782, true).contains("2024-02-26"))
+    assert!(
+        calendar("2024-02-29T10:00Z[UTC]".parse().unwrap(), false, "UTC")
+            .unwrap()
+            .contains("2024-02-29")
+    );
+    assert!(
+        calendar("2024-02-29T10:00Z[UTC]".parse().unwrap(), true, "UTC")
+            .unwrap()
+            .contains("2024-02-26")
+    )
 }
 
+#[test]
+fn dst() {
+    let now = "2026-03-08T12:00Z[UTC]".parse().unwrap();
+    let p = calendar(now, false, "America/New_York").unwrap();
+    assert!(p.contains("05:00:00Z") && p.ends_with("04:00:00Z"));
+    assert!(calendar(jiff::Zoned::now(), false, "unknown/bad").is_err())
+}
 #[test]
 fn cli_options() {
     let args = Args::parse_from([

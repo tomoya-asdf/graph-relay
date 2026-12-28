@@ -1,4 +1,4 @@
-# One JSON-RPC message per UTF-8 line. Never write raw exceptions or Graph headers.
+# UTF-8 の各行に JSON-RPC メッセージを1つ送る。例外の原文やヘッダーは出力しない。
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = $WarningPreference = $InformationPreference = 'SilentlyContinue'
 [Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -19,13 +19,13 @@ function Resolve-ResourceTenant($context) {
     $tenant = [string]$context.TenantId
     if ([string]::IsNullOrWhiteSpace($tenant)) {
         if (!$script:allowProfileRead -and $context.Scopes -notcontains 'User.Read') { Stop-Context 'TenantId' }
-        # A guest's home directory is not necessarily the resource directory.
-        # Query only the organization of the authenticated Graph session.
+        # ゲストの所属組織とリソースの組織は異なる場合がある。
+        # 認証済みの Graph セッションで参照できる組織だけを照会する。
         try {
             $reply = Send-Graph @{method='GET';version='v1.0';path='/organization?$select=id'}
             if ($reply.status -in 400,403,404,405,501 -and (!$target -or $target -in 'common','consumers')) {
-                # Personal accounts do not support /organization. Require a
-                # resource-specific /me ID below, never a username or home ID.
+                # 個人アカウントは /organization 非対応。
+                # ユーザー名や所属元の ID で代用せず、リソース側の /me ID を使う。
                 return $null
             }
             if ($reply.status -ne 200) { throw 'organization' }
@@ -46,7 +46,7 @@ function Get-Identity {
     if ([string]::IsNullOrWhiteSpace($c.ClientId)) { Stop-Context 'ClientId' }
     $tenant = Resolve-ResourceTenant $c
 
-    # Keep the same identifier across resume, status, requests and logout.
+    # 再開・状態確認・要求・ログアウトで識別子を統一する。
     $source = $script:accountSource
     if (!$tenant) {
         if ($source -and $source -ne 'GraphUserId') { Stop-Context 'TenantId' }
@@ -61,7 +61,7 @@ function Get-Identity {
         'Account' { $account = $c.Account }
         'HomeAccountId' { $account = $c.HomeAccountId }
         'GraphUserId' {
-            # Only a fixed, read-only lookup using the existing delegated grant.
+            # 既存の委任権限で固定の読み取り要求だけを行う。
             if (!$script:allowProfileRead -and $c.Scopes -notcontains 'User.Read') { Stop-Context 'Account' }
             try {
                 $me = Send-Graph @{method='GET';version='v1.0';path='/me?$select=id'}
@@ -72,7 +72,7 @@ function Get-Identity {
         default { Stop-Context 'Account' }
     }
     if ($account -isnot [string] -or [string]::IsNullOrWhiteSpace($account)) { Stop-Context $source }
-    # Some SDK contexts omit Scopes. Never report requested scopes as consented.
+    # SDK がスコープを返さない場合、要求した権限を同意済みとみなさない。
     $scopes = @(foreach ($scope in $c.Scopes) {
         if (![string]::IsNullOrWhiteSpace($scope)) { $scope }
     })
@@ -89,8 +89,8 @@ function Confirm-Identity($expected) {
     if ($c.account -ne $expected.account -or $c.accountSource -ne $expected.accountSource) { Stop-Context 'Account' }
 }
 function Get-AuthFailure($exception, $stage, $flow) {
-    # Emit classifications and diagnostic identifiers only. SDK exception
-    # text may include a code, an account, a cache path or the HTTP response.
+    # エラー分類と診断用識別子だけを返す。SDK の例外には認証コード、
+    # アカウント、キャッシュのパス、HTTP 応答が含まれ得る。
     $data = @{stage=$stage; reason='sdk'}
     if ($flow) { $data.flow = $flow }
     $message = 'Microsoft Graph sign-in failed; check the diagnostic identifiers and tenant settings'
@@ -163,7 +163,7 @@ function Open-Session($p, $login) {
     if ($login -and $p.sessionOnly) { $params.ContextScope = 'Process' }
     if ($p.clientId) { $params.ClientId = $p.clientId }
     if ($p.tenant) { $params.TenantId = $p.tenant }
-    # A background resume must not open a browser or print a sign-in code.
+    # バックグラウンドでの再開時はブラウザー起動やコード表示を禁止する。
     if ($p.deviceCode -or !$login) { $params.UseDeviceCode = $true }
     Connect-MgGraph @params -ErrorAction Stop -WarningAction Continue -InformationAction Continue 3>&1 6>&1 | ForEach-Object {
         $line = ([string]$_) -replace '\x1b\[[0-9;]*m','' -replace '[\x00-\x1f\x7f]',' '
@@ -184,29 +184,10 @@ function Open-Session($p, $login) {
     $script:accountSource = $identity.accountSource
     $identity
 }
-function Set-SafeTransport {
-    # Keep the SDK authentication handler (including token refresh) and replace
-    # everything below it before first use. Do not trust SDK redirect/retry defaults.
-    $http = [Microsoft.Graph.PowerShell.Authentication.Helpers.HttpHelpers]::GetGraphHttpClient()
-    if ([object]::ReferenceEquals($script:client,$http) -and $null -ne $http) { return }
-    if ($http.BaseAddress.Host -ne 'graph.microsoft.com' -or $http.BaseAddress.Scheme -ne 'https' -or !$http.BaseAddress.IsDefaultPort) { throw 'endpoint' }
-    $field = [System.Net.Http.HttpMessageInvoker].GetField('_handler',[Reflection.BindingFlags]'NonPublic,Instance')
-    $handler = $field.GetValue($http)
-    while ($handler -is [System.Net.Http.DelegatingHandler] -and $handler.GetType().Name -ne 'AuthenticationHandler') {
-        $handler = $handler.InnerHandler
-    }
-    if ($handler.GetType().Name -ne 'AuthenticationHandler') { throw 'unsupported SDK' }
-    $transport = [System.Net.Http.HttpClientHandler]::new()
-    $transport.AllowAutoRedirect = $false
-    $transport.UseCookies = $false
-    $handler.InnerHandler = $transport
-    $http.MaxResponseContentBufferSize = 10MB
-    $script:client = $http
-}
+. "$PSScriptRoot/transport.ps1"
+. "$PSScriptRoot/transfer.ps1"
 function Read-Download($uri) {
-    # Only follow the first Location from Graph. No cookies, credentials or Graph headers.
-    if (!$uri.IsAbsoluteUri -or $uri.Scheme -ne 'https' -or !$uri.IsDefaultPort -or $uri.UserInfo -or $uri.Fragment -or
-        $uri.IdnHost -notmatch '^[a-z0-9.-]+\.(sharepoint\.com|1drv\.com|onedrive\.live\.com)$') { throw 'download location' }
+    Assert-TransferUri $uri
     $handler = [System.Net.Http.HttpClientHandler]::new()
     $handler.AllowAutoRedirect = $false
     $handler.UseCookies = $false
@@ -256,7 +237,7 @@ function Send-Graph($p) {
     } finally { $response.Dispose() }
 }
 
-# Tests dot-source the functions with mock cmdlets.
+# テストでは関数だけを読み込み、コマンドレットをモックに置き換える。
 if ($MyInvocation.InvocationName -eq '.') { return }
 while ($null -ne ($line = [Console]::ReadLine())) {
     $script:authStage = $null
@@ -293,6 +274,11 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             'resume' { Open-Session $p $false }
             'status' { Get-Identity }
             'logout' { Confirm-Identity $p; Disconnect-MgGraph | Out-Null; @{authenticated=$false} }
+            'transfer' {
+                Confirm-Identity $p.identity
+                $failure = @{code=4;message='transfer interrupted; verify destination and session before resuming'}
+                if ($p.upload) { Send-File $p } else { Receive-File $p }
+            }
             'graph' {
                 Confirm-Identity $p.identity
                 $failure = @{code=4;message='Graph transport failed or SDK incompatible; verify outcome before repeating a write'}

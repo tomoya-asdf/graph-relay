@@ -52,7 +52,7 @@ grelay download /me/drive/items/ITEM-ID/content local.bin
 - パスは `/` で始め、ホストと API バージョンは含めません。既定は `v1.0`、`--beta` は変更の可能性がある API に接続します。`--query` と `--header` は複数回指定できます。シェルによる `$` の展開に注意してください。
 - `--body` は UTF-8 JSON のファイル名または標準入力を表す `-` を取ります。`request --body -` では `{"method":"GET","path":"/me"}` のように要求全体を渡せます。詳細は clients アーカイブの `docs/interfaces.md` を参照してください。JSON に重複キーを含めないでください。
 - GET 以外は確認が必要です。自動処理では意図を確認した上で `--yes --non-interactive` を使います。`--dry-run` は構文を検査し、メソッド・パス・バージョンを返します。アクセス権限やサーバー上の存在は調べません。`--non-interactive` は対話ログインを拒否します。
-- `--all` はコレクションの `value` を結合します。上限は1,000ページ、累計約24 MiBです。追加のメタデータは保持しません。JSON 入力は8 MiB、深さ64、値30万個までです。ファイル送信は3 MiB、受信は10 MiBが目安です。`download` は新規ファイルだけに書き込みます。
+- `--all` はコレクションの `value` を結合します。上限は1,000ページ、累計約24 MiBです。追加のメタデータは保持しません。JSON 入力は8 MiB、深さ64、値30万個までです。通常のファイル送信は3 MiB、受信は10 MiBが目安です。`download` は新規ファイルだけに書き込みます。
 - 一括要求は Graph の `requests` 配列を含むオブジェクトを指定します。最大20件で、各 `url` は相対パスです。個別に失敗しても外側の HTTP は成功することがあります。必ず `responses[].status` を確認します。自動再送は行いません。
 
 ```json
@@ -68,7 +68,7 @@ grelay download /me/drive/items/ITEM-ID/content local.bin
 | `drive ls` | `/me/drive/root/children` | Files.Read |
 | `todo list` | `/me/todo/lists` | Tasks.Read |
 
-日付範囲は UTC で、週の開始は月曜日です。タイムゾーンを指定したい場合は `get /me/calendarView` に開始・終了日時を指定します。
+日付範囲は UTC で、週の開始は月曜日です。`calendar today|week --timezone local` は端末の地域、`--timezone Asia/Tokyo` は指定した IANA タイムゾーンを使います。夏時間を含め両端の午前0時を個別に UTC に換算します。指定は検索範囲に適用されます。
 
 ## Host、API、設定
 
@@ -118,3 +118,38 @@ grelay config set mode direct
 | 5 | 実行環境、ファイル、バックエンドの異常 |
 | 6 | Host に接続できない、セッション使用中 |
 | 7 | 時間切れ。書き込み結果は要確認 |
+
+## セッション分離
+
+```sh
+grelay host start
+grelay auth login --mode host --profile work --isolated --device-code
+grelay auth status --mode host --profile work
+grelay auth logout --mode host --profile work
+```
+
+`--isolated` はプロファイルに保存され、以後のログインも Host の Process キャッシュを使います。通常の認証に戻すときはログアウト後に `auth login --profile work --shared-cache` を実行します。`--session-only` は1回限りです。Host 停止や Worker 異常終了後の Process キャッシュは復元できません。
+
+## 大容量転送
+
+```sh
+grelay upload /me/drive/root:/backup.bin:/createUploadSession backup.bin --mode direct --session --state backup --yes
+grelay download /me/drive/root:/backup.bin:/content copy.bin --mode direct --stream
+```
+
+対象ファイルへの書き込みには Files.ReadWrite などの委任権限が必要です。大容量転送は Direct で実行し、通常の転送と独立に既定3600秒の期限を設けます。`--timeout` は1〜3600秒です。空ファイルは通常の upload を使います。
+
+分割サイズは5 MiBです。進捗は標準エラーに送信済みバイト数と総数で表示します。非対話時は省略します。中断後は同じファイルとコマンドでサーバーに次の位置を照会します。ファイルの SHA-256、宛先、API バージョン、認証世代を照合し、連続した残り範囲だけを再開します。最終応答が不明な場合は宛先で完了を確認してください。期限切れや再ログイン後は別の状態名で開始します。完了時に再開ファイルを削除します。
+
+ダウンロードは一時ファイルに書き、完了後にハードリンクで新しい名前を付けます。既存の出力先は拒否します。ハードリンク対応の保存先が必要です。
+
+## 差分取得と定期同期
+
+```sh
+grelay delta /me/drive/root/delta --state files
+grelay sync /me/drive/root/delta --state archive --directory ./changes --interval 900
+```
+
+事前に changes フォルダを作り、本人だけにアクセスを許可します。delta は1回の取得でページごとの JSON 行（value、complete）と最後の集計行を出力します。`--one-page` で1ページに限定できます。sync は指定フォルダに空でないページを JSON ファイルで保存します。フォルダ省略時は標準出力へ送ります。同期対象は変更レコードで、実ファイルの複製や削除は行いません。削除通知や再送分は利用側で ID ごとに処理します。
+
+`--interval` は完了から次回までの秒数（5〜86400）です。省略時は1回実行します。Ctrl+C で終了し、同じコマンドで再開します。OS の定期ジョブでは interval を外し、同一ユーザーで実行してください。エラー時は停止します。1回に最大1000ページで、タイムアウトはページ単位です。410、再ログイン、検索条件変更時は出力先を確認し、`--reset` で初回取得からやり直します。状態名は英数字、下線、ハイフンで1〜64文字、プロファイル名との合計は95文字までです。

@@ -1,4 +1,4 @@
-# Run only with the verified PowerShell archive. Never search for installed modules.
+# 検証済みの PowerShell だけで実行し、既存モジュールは検索しない。
 param([Parameter(Mandatory)][string]$Cache, [Parameter(Mandatory)][string]$Version)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'

@@ -10,6 +10,21 @@ permissions:
   contents: read
 
 jobs:
+  quality:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit,cargo-llvm-cov
+      - run: rustup component add llvm-tools-preview
+      - run: cargo fetch --locked
+      - run: cargo xtask test audit
+      - run: cargo xtask test coverage
+      - uses: actions/upload-artifact@v6
+        with:
+          name: coverage
+          path: target/lcov.info
   native:
     strategy:
       fail-fast: false
@@ -31,14 +46,10 @@ jobs:
           if ($LASTEXITCODE -or !$metadata.packages -or ($metadata.packages | Where-Object { $_.source -and ($_.source -ne 'registry+https://github.com/rust-lang/crates.io-index' -or !($_.license -or $_.license_file)) })) {
               throw 'Dependencies must come from crates.io and declare a license'
           }
-      - run: cargo xtask test
-      - run: pwsh -NoProfile -File tests/worker.ps1
-      - run: pwsh -NoProfile -File tests/install-module.ps1
-      - run: cargo build --locked -p grelay-cli --bins --example mock
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - run: python -B tests/python_client.py
+      - run: cargo xtask test all
       - run: cargo xtask dist --lite --offline
       - run: cargo xtask verify --lite
       - name: Check Lite and client ZIPs in Windows Explorer
@@ -90,13 +101,20 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: native
+    needs: [native, quality]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
+          pattern: GraphRelay-*
           path: artifacts
           merge-multiple: true
       - name: Verify packages and combine checksums
@@ -106,9 +124,17 @@ jobs:
             cat "$package.sha256"
           done > SHA256SUMS
           sha256sum --check --strict SHA256SUMS
+      - uses: actions/attest@v4
+        with:
+          subject-path: |
+            artifacts/*.zip
+            artifacts/*.tar.gz
+            artifacts/SHA256SUMS
       - name: Publish tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+          awk -v tag="$GITHUB_REF_NAME" '/^## / { show = ($2 == tag); next } show' CHANGELOG.md > notes.md
+          test -s notes.md
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file notes.md \
             artifacts/*.zip artifacts/*.tar.gz artifacts/SHA256SUMS

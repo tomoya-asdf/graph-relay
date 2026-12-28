@@ -11,6 +11,7 @@ name = "grelay"
 path = "src/main.rs"
 
 [dependencies]
+jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 clap.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

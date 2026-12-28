@@ -1,5 +1,5 @@
-//! Both the portable packager and first-run setup use exactly the same pins
-//! and verify the archives before using any executable code from them.
+//! 同梱版と初回セットアップで同じ固定バージョンを使用し、
+//! アーカイブの内容を実行する前に検証する。
 use crate::{Error, J, Result, config, obj, root};
 use std::{
     env, fs,
@@ -46,18 +46,24 @@ fn bundled(base: &Path) -> bool {
     base.join("manifest.json").is_file() || pwsh(base).is_file()
 }
 fn check(base: &Path, portable: bool) -> Result<()> {
-    let missing = [pwsh(base), base.join(SCRIPT), base.join(MODULE)]
-        .into_iter()
-        .filter(|p| !p.is_file())
-        .map(|p| {
-            J::from(
-                p.strip_prefix(base)
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/"),
-            )
-        })
-        .collect::<Vec<_>>();
+    let missing = [
+        pwsh(base),
+        base.join(SCRIPT),
+        base.join("backend/transfer.ps1"),
+        base.join("backend/transport.ps1"),
+        base.join(MODULE),
+    ]
+    .into_iter()
+    .filter(|p| !p.is_file())
+    .map(|p| {
+        J::from(
+            p.strip_prefix(base)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/"),
+        )
+    })
+    .collect::<Vec<_>>();
     if !missing.is_empty() {
         let msg = if portable {
             "incomplete portable package; extract the full ZIP again"
@@ -265,6 +271,14 @@ pub fn provision(stage: &Path, cache: &Path, offline: bool) -> Result<()> {
     }
     fs::create_dir_all(stage.join("backend"))?;
     fs::write(stage.join(SCRIPT), WORKER)?;
+    fs::write(
+        stage.join("backend/transport.ps1"),
+        include_bytes!("../powershell/transport.ps1"),
+    )?;
+    fs::write(
+        stage.join("backend/transfer.ps1"),
+        include_bytes!("../powershell/transfer.ps1"),
+    )?;
     check(stage, true)
 }
 /// Called by explicit install and interactive CLI login only, never by REST.

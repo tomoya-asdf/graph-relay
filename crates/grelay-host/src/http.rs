@@ -1,4 +1,4 @@
-use grelay_core::{Error, J, Result, obj, worker::Engine};
+use grelay_core::{Error, J, Result, obj};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     Request, Response, Version,
@@ -25,14 +25,71 @@ use tokio::{
 const READ_TIMEOUT: Duration = Duration::from_secs(4);
 const MAX_BODY: usize = 1024 * 1024;
 
-// Keep the Graph engine on the host thread. HTTP tasks may read concurrently.
+// HTTP の受信とプロファイル別の処理を分離する。
 struct Job {
     op: &'static str,
     params: J,
     queued: Instant,
     reply: oneshot::Sender<Result<J>>,
 }
+struct Client {
+    token: String,
+    policy: J,
+    path: PathBuf,
+}
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+fn clients(dir: &Path) -> Result<Vec<Client>> {
+    let mut result = Vec::new();
+    let rules = grelay_core::config::read(&dir.join("clients.json"), obj!())?;
+    if rules.map()?.len() > 64 {
+        return Err(Error::input("too many clients"));
+    }
+    for (name, rule) in rules.map()? {
+        grelay_core::config::name(name)?;
+        rule.only(&["profile", "methods", "paths"])?;
+        grelay_core::config::name(rule["profile"].text()?)?;
+        for m in rule["methods"].arr()? {
+            if !matches!(m.s(), "GET" | "POST" | "PUT" | "DELETE" | "PATCH") {
+                return Err(Error::input("invalid method"));
+            }
+        }
+        for p in rule["paths"].arr()? {
+            grelay_core::graph::path(p.text()?)?;
+            if p.s().contains(['%', '$', '?']) {
+                return Err(Error::input("literal resource path required"));
+            }
+        }
+        let path = dir.join(format!("client-{}.json", grelay_core::config::key(name)));
+        let token = crate::ipc::secret()?;
+        crate::ipc::write_key(&path, &token)?;
+        result.push(Client {
+            token,
+            path,
+            policy: rule.clone(),
+        });
+    }
+    Ok(result)
+}
+fn authorize(rule: &J, p: &mut J) -> Result<()> {
+    grelay_core::graph::validate(p)?;
+    if (p.has("profile") && p["profile"] != rule["profile"])
+        || p["all"].yes()
+        || p.has("headers") && !p["headers"].map()?.is_empty()
+        || grelay_core::graph::version(p) != "v1.0"
+        || !rule["methods"].arr()?.contains(&p["method"])
+        || !rule["paths"].arr()?.contains(&p["path"])
+    {
+        return Err(Error::auth());
+    }
+    p.set("profile", rule["profile"].clone());
+    Ok(())
+}
 struct Endpoint {
+    clients: Vec<Client>,
     port: u16,
     token: String,
     sender: mpsc::Sender<Job>,
@@ -58,9 +115,11 @@ impl Api {
         let port = listener.local_addr()?.port();
         let (sender, jobs) = mpsc::channel(4);
         let token = crate::ipc::secret()?;
+        let clients = clients(dir)?;
         let path = dir.join("api-token.json");
         crate::ipc::write_key(&path, &token)?;
         let endpoint = Arc::new(Endpoint {
+            clients,
             port,
             token,
             sender,
@@ -73,7 +132,7 @@ impl Api {
             port,
         })
     }
-    pub fn poll(&mut self, dir: &Path, engine: &mut Engine, timeout: u64) -> bool {
+    pub fn poll(&mut self, dir: &Path, pool: &mut crate::pool::Pool, timeout: u64) -> bool {
         let Ok(job) = self.jobs.try_recv() else {
             return false;
         };
@@ -81,12 +140,22 @@ impl Api {
             let _ = job.reply.send(Err(Error::host()));
             return false;
         }
-        let result = if job.op == "health" {
-            Ok(obj!("ok"=>true))
-        } else {
-            engine.execute(dir, job.op, job.params, timeout, &mut |_| {})
-        };
-        let _ = job.reply.send(result);
+        if job.op == "health" {
+            let _ = job.reply.send(Ok(obj!("ok"=>true)));
+            return true;
+        }
+        let root = dir.to_owned();
+        let _ = pool.submit(dir, job.params, move |engine, p| {
+            if job.reply.is_closed() {
+                return;
+            }
+            let result = if job.queued.elapsed() > Duration::from_secs(1) {
+                Err(Error::host())
+            } else {
+                engine.execute(&root, job.op, p, timeout, &mut |_| {})
+            };
+            let _ = job.reply.send(result);
+        });
         true
     }
 }
@@ -122,7 +191,7 @@ async fn accept(listener: TcpListener, endpoint: Arc<Endpoint>) {
                 .timer(TokioTimer::new())
                 .header_read_timeout(READ_TIMEOUT);
             let conn = builder.serve_connection(TokioIo::new(stream), service);
-            // The write deadline starts after Graph has finished, independent of the request timeout.
+            // 応答書き込みの期限は要求期限とは別に、Graph 処理の終了後から計測する。
             tokio::select! {
                 _ = conn => {},
                 _ = async {
@@ -135,7 +204,24 @@ async fn accept(listener: TcpListener, endpoint: Arc<Endpoint>) {
 }
 
 async fn handle(req: Request<Incoming>, api: &Endpoint) -> Result<J> {
-    let (op, len, profile) = validate(&req, api.port, &api.token)?;
+    let auth = req
+        .headers()
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .unwrap_or_default();
+    let client = api.clients.iter().find(|c| {
+        auth.len() == c.token.len()
+            && auth
+                .bytes()
+                .zip(c.token.bytes())
+                .fold(0u8, |v, (a, b)| v | (a ^ b))
+                == 0
+    });
+    let (op, len, profile) = validate(&req, api.port, client.map_or(&api.token, |c| &c.token))?;
+    if client.is_some() && !matches!(op, "graph" | "health") {
+        return Err(Error::auth());
+    }
     let params = if op == "graph" {
         let data = timeout(READ_TIMEOUT, Limited::new(req.into_body(), len).collect())
             .await
@@ -145,10 +231,14 @@ async fn handle(req: Request<Incoming>, api: &Endpoint) -> Result<J> {
         if data.len() != len {
             return Err(Error::input("truncated body"));
         }
-        let v = J::parse(std::str::from_utf8(&data).map_err(|_| Error::input("expected utf8"))?)?;
+        let mut v =
+            J::parse(std::str::from_utf8(&data).map_err(|_| Error::input("expected utf8"))?)?;
         v.only(&[
             "method", "path", "profile", "headers", "body", "version", "all",
         ])?;
+        if let Some(c) = client {
+            authorize(&c.policy, &mut v)?;
+        }
         v
     } else if let Some(name) = profile {
         obj!("profile"=>name)
@@ -174,6 +264,7 @@ fn response(result: Result<J>) -> Response<Full<Bytes>> {
             match e.code {
                 2 => 400,
                 3 => 403,
+                6 => 503,
                 7 => 504,
                 _ => 502,
             },
