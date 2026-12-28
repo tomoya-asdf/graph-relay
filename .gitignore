@@ -1,0 +1,8 @@
+/target/
+/.build/
+/dist/
+/.cache/
+/.local/
+*.log
+__pycache__/
+*.py[cod]

@@ -1,0 +1,27 @@
+[workspace]
+members = ["crates/grelay-core","crates/grelay-cli","crates/grelay-host","xtask"]
+resolver = "3"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "raw_value"] }
+clap = { version = "4.5", default-features = false, features = ["std"] }
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
+url = "2.5"
+percent-encoding = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "process", "io-util", "macros"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+
+[workspace.package]
+version = "0.1.0"
+license = "MIT"
+edition = "2024"
+rust-version = "1.89"
+
+[profile.release]
+strip = true
+lto = "thin"

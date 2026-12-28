@@ -1,0 +1,14 @@
+[package]
+license.workspace = true
+name = "grelay-host"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+tokio.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+grelay-core = { path = "../grelay-core" }

@@ -1,0 +1,111 @@
+name: GraphRelay
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      macos_arm:
+        description: macOS ARM64 runner
+        type: choice
+        default: macos-26
+        options: [macos-26, macos-15]
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm, ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, macos-arm64]
+    runs-on: ${{ matrix.os == 'macos-arm64' && (inputs.macos_arm || 'macos-26') || matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: rustup default stable
+      - run: cargo fetch --locked
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Check dependency policy
+        shell: pwsh
+        run: |
+          $metadata = cargo metadata --locked --offline --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE -or !$metadata.packages -or ($metadata.packages | Where-Object { $_.source -and ($_.source -ne 'registry+https://github.com/rust-lang/crates.io-index' -or !($_.license -or $_.license_file)) })) {
+              throw 'Dependencies must come from crates.io and declare a license'
+          }
+      - run: cargo xtask test
+      - run: pwsh -NoProfile -File tests/worker.ps1
+      - run: pwsh -NoProfile -File tests/install-module.ps1
+      - run: cargo build --locked -p grelay-cli --bins --example mock
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -B tests/python_client.py
+      - run: cargo xtask dist --lite --offline
+      - run: cargo xtask verify --lite
+      - name: Check Lite and client ZIPs in Windows Explorer
+        if: runner.os == 'Windows'
+        run: powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tests/windows-zip.ps1
+      - run: cargo xtask fetch
+      - run: cargo xtask dist --offline --release
+      - run: cargo xtask verify
+      - name: Check full ZIP in Windows Explorer
+        if: runner.os == 'Windows'
+        run: powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tests/windows-zip.ps1
+      - name: Check expanded package with no other Graph installation
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'smoke-test'
+          New-Item -ItemType Directory $dir | Out-Null
+          if ($IsWindows) {
+            $file = (Get-ChildItem dist/*-win-*.zip | Where-Object Name -NotMatch '-lite-').FullName
+            [IO.Compression.ZipFile]::ExtractToDirectory($file,$dir)
+            $exe = "$dir/grelay.exe"
+          } else {
+            tar -xzf (Get-ChildItem dist/*.tar.gz | Where-Object Name -NotMatch '-lite-|-clients').FullName -C $dir
+            $exe = "$dir/grelay"
+          }
+          $env:GRELAY_HOME = Join-Path $dir state
+          $env:PSModulePath = ''
+          & $exe doctor
+          if ($LASTEXITCODE) { throw 'doctor failed' }
+          & $exe auth status
+          if ($LASTEXITCODE) { throw 'status failed' }
+          $pwsh = if ($IsWindows) { "$dir/runtime/powershell/pwsh.exe" } else { "$dir/runtime/powershell/pwsh" }
+          & $pwsh -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File tests/sdk-context.ps1 -Package $dir
+          if ($LASTEXITCODE) { throw 'SDK context check failed' }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: GraphRelay-${{ matrix.os }}
+          overwrite: true
+          if-no-files-found: error
+          path: |
+            dist/*-x64.*
+            dist/*-arm64.*
+      - uses: actions/upload-artifact@v6
+        if: matrix.os == 'windows-2025'
+        with:
+          name: GraphRelay-clients
+          overwrite: true
+          if-no-files-found: error
+          path: dist/*-clients.zip*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: native
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes artifacts/*

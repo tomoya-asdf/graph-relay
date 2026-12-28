@@ -1,0 +1,11 @@
+[package]
+license.workspace = true
+name = "xtask"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+publish = false
+
+
+[dependencies]
+grelay-core = { path = "../crates/grelay-core" }

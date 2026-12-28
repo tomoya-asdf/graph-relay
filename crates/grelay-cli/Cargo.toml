@@ -1,0 +1,23 @@
+[package]
+license.workspace = true
+name = "grelay-cli"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "grelay"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+grelay-core = { path = "../grelay-core" }
+grelay-host = { path = "../grelay-host" }
+
+[[test]]
+name = "integration"
+path = "../../tests/integration.rs"
+harness = false
