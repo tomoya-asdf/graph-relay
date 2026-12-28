@@ -1,12 +1,12 @@
-# Use an isolated local fixture. No Gallery access, real login or changes to PSModulePath.
+# 一時フォルダ内で検証する。Gallery への接続、実認証、PSModulePath の変更は行わない。
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = Join-Path ([IO.Path]::GetTempPath()) ("gr-module-" + [Guid]::NewGuid().ToString("N"))
 $fixture = Join-Path $root 'fixture'
 New-Item -ItemType Directory -Path $fixture | Out-Null
-$version = (Get-Content "$PSScriptRoot/../crates/grelay-core/powershell/runtime.json" -Raw | ConvertFrom-Json).module
+$version = (Get-Content "$PSScriptRoot/../../crates/grelay-core/powershell/runtime.json" -Raw | ConvertFrom-Json).module
 $installer = Join-Path $root 'install-module.ps1'
-Copy-Item -LiteralPath "$PSScriptRoot/../crates/grelay-core/powershell/install-module.ps1" -Destination $installer
+Copy-Item -LiteralPath "$PSScriptRoot/../../crates/grelay-core/powershell/install-module.ps1" -Destination $installer
 $pkg = Join-Path $root "graph-$version.nupkg"
 $xml = Join-Path $root "graph-$version.xml"
 $exe = (Get-Process -Id $PID).Path

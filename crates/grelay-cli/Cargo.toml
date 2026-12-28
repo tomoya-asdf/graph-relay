@@ -20,5 +20,12 @@ grelay-host = { path = "../grelay-host" }
 
 [[test]]
 name = "integration"
-path = "../../tests/integration.rs"
+path = "../../tests/rust/main.rs"
 harness = false
+
+[[example]]
+name = "mock"
+path = "../../tests/rust/mock.rs"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }

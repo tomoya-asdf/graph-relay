@@ -94,7 +94,7 @@ GraphRelay 本体は [MIT ライセンス](LICENSE) です。第三者のソフ�
 | Rust | [IPC](examples/rust/ipc.rs) |
 | TypeScript | [REST](examples/typescript/rest.ts) |
 
-Excel・Access のサンプルは `GetRows` で二次元配列を受け取ります。JSON パーサーは不要です。メール取得には `work` プロファイルで [Office ガイド](docs/office.md) のログイン手順を実行します。
+Excel・Access は `GetRows` で二次元配列を受け取ります。書き込みも `graph.Patch("/me/messages/ID", Array("isRead", True))` のように配列、辞書、Excel の2列の範囲から指定できます。JSON パーサーは不要です。メール取得には `work` プロファイルで [Office ガイド](docs/office.md) のログイン手順を実行します。
 
 IPC は `grelay host start`、REST は `grelay api start` で有効にします。詳細は [外部連携仕様](docs/interfaces.md) を参照してください。
 

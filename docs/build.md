@@ -35,14 +35,14 @@ cargo xtask test
 
 本体用とクライアント用の利用案内はルートの [README.md](../README.md) で一元管理します。本体には `<!-- clients -->` より前の内容、クライアントにはさらに `<!-- development -->` までの内容を収録します。編集時はこの2つの区切りを残してください。
 
-Windows では `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tests/windows-zip.ps1` で、エクスプローラーから ZIP の内容を参照できることを確認します。
+Windows では `cargo xtask test explorer` で、エクスプローラーから ZIP の内容を参照できることを確認します。
 
 ## テスト
 
 - `cargo xtask test` は実アカウントを使わずに Rust の単体試験とモックによる結合試験を実行します。
-- PowerShell 7 で `./tests/worker.ps1` と `./tests/install-module.ps1` を実行すると、認証の照合処理とモジュールの検証処理を確認できます。
-- Windows で Direct と Host の処理時間を比較する場合は `cargo build --locked -p grelay-cli --release --bins --examples` の後に `./tests/bench.ps1 -Count 25` を実行します。モックを利用するため、Microsoft Graph の通信時間は含みません。
-- 実アカウントの確認には、絶対パスの GRELAY_HOME を設定したログアウト済みのテスト専用環境で `./tests/live.ps1 -Exe <実行ファイルの絶対パス>` を実行します。`-DeviceCode` でデバイスコード認証を選べます。Direct と Host で本人の ID を照合し、終了時にログアウトします。
+- PowerShell 7 で `./tests/powershell/worker.ps1` と `./tests/powershell/install-module.ps1` を実行すると、認証の照合処理とモジュールの検証処理を確認できます。
+- Windows で Direct と Host の処理時間を比較する場合は `cargo xtask test bench 25` を実行します。モックを利用するため、Microsoft Graph の通信時間は含みません。
+- 実アカウントの確認には、絶対パスの GRELAY_HOME を設定したログアウト済みのテスト専用環境で `cargo xtask test live <実行ファイルの絶対パス>` を実行します。`--device-code` でデバイスコード認証を選べます。Direct と Host で本人の ID を照合し、終了時にログアウトします。
 
 ## 取得と検証
 
@@ -84,7 +84,7 @@ GitHub Releases には各環境の Lite 版と同梱版、共通の clients ZIP�
 
 `cargo xtask test all` は Rust、PowerShell、モック CLI、Python を順番に実行します。pwsh と python は GRELAY_PWSH と GRELAY_PYTHON で指定できます。Windows 固有の Explorer 検査と実 SDK 検査は配布物の展開後に CI で行います。
 
-- `cargo xtask test bench` は共通モックで Direct と Host の初回、20回の中央値、95パーセンタイルをマイクロ秒で出力します。
+- `cargo xtask test bench` は共通モックで Direct と Host の初回、中央値、平均、95パーセンタイルをマイクロ秒で出力します。既定は20回です。Windows は CLI の合計 CPU 時間、ピークメモリと Host・Worker の常駐メモリも計測します。
 - `cargo xtask test audit` は cargo-audit で Cargo.lock を検査します。
 - `cargo xtask test coverage` は cargo-llvm-cov と llvm-tools-preview で target/lcov.info を生成します。
 - `cargo xtask test live ABSOLUTE_EXE [--device-code]` は専用ユーザーと GRELAY_HOME を用意して実行します。

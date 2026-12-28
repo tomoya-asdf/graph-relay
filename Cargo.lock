@@ -97,6 +97,7 @@ dependencies = [
  "jiff",
  "tracing",
  "tracing-subscriber",
+ "windows-sys",
 ]
 
 [[package]]

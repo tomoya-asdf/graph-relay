@@ -1,7 +1,7 @@
-# No account, network or Graph module. Exercise the production PowerShell functions.
+# 実アカウント、ネットワーク、Graph モジュールを使わずに本番の関数を試験する。
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Net.Http
-. "$PSScriptRoot/../crates/grelay-core/powershell/worker.ps1"
+. "$PSScriptRoot/../../crates/grelay-core/powershell/worker.ps1"
 $scopeExpected = 'CurrentUser'
 $authType = 'Delegated'
 $frames = [Collections.Generic.List[string]]::new()
@@ -49,7 +49,7 @@ function Test-AccountFallback {
     }
     function Get-MgContext { $sample }
     $lookup = @{ count=0; id='user-id'; orgStatus=200; tenant='11111111-2222-3333-4444-555555555555' }
-    # Keep the existing context when the SDK silently resumes from cache.
+    # SDK がキャッシュから自動復元したコンテキストを保持する。
     function Connect-MgGraph {
         [CmdletBinding()]
         param([switch]$NoWelcome,[string]$Environment,[string[]]$Scopes,[string]$ContextScope,[switch]$UseDeviceCode,[string]$TenantId)

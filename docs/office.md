@@ -29,18 +29,50 @@ If Not IsEmpty(rows) Then Debug.Print rows(1, 2)
 
 `TimeoutSeconds` でタイムアウトを 1〜3600 秒の範囲で指定します。既定値は 60 秒です。取得に失敗すると VBA エラーが発生します。`Err.Description` と `LastStatus`（[CLI 終了コード](cli.md)）を確認してください。
 
-## 書き込みとファイル
+## 配列やセルから書き込む
+
+次の例は、指定したメールを既読にします。あらかじめ Mail.ReadWrite 権限でログインし、ID を対象メールの ID に置き換えます。変更系の呼び出しは確認を挟まず送信します。
 
 ```vb
-Dim graph As New GraphRelayClient, result As String
+Dim graph As New GraphRelayClient, rows As Variant
 graph.Executable = "C:\Tools\GraphRelay\grelay.exe"
 graph.Profile = "work"
-result = graph.HostStart()
-result = graph.AuthStatus()
-result = graph.Patch("/me/messages/ID", "{""isRead"":true}")
-result = graph.HostStop()
-graph.TimeoutSeconds = 1800
-result = graph.Download("/me/drive/items/ID/content", "C:\Data\copy.bin", True)
+If graph.IsAuthenticated() Then
+    rows = graph.Patch("/me/messages/ID", Array("isRead", True), Array("id", "isRead"))
+    If Not IsEmpty(rows) Then Debug.Print rows(1, 1), rows(1, 2)
+End If
 ```
 
-起動済みの場合は `graph.Mode = "host"` を指定します。Post、PutJson、Patch は相対パスと JSON 文字列、Delete はパスだけを渡します。変更系は確認なしで実行します。戻り値は ASCII エスケープ済み JSON です。Upload は第3引数に再開用の状態名、Download は True を指定すると Direct の大容量転送になります。ファイル操作の引数には % と二重引用符は使えません。
+Post、Patch、PutFields の第2引数には次のいずれかを指定します。JSON の組み立てや解析は不要です。
+
+- キーと値を交互に並べた配列 `Array("subject", "打ち合わせ", "isRead", True)`
+- `CreateObject("Scripting.Dictionary")` で作った辞書
+- Excel で左列に項目名、右列に値を入れた連続した2列の範囲、またはその Value2
+
+キーは重複できません。値は文字列、数値、Boolean、Null、Empty です。空セルと Null は明示的な null として送られるので、更新しない項目は除外します。日付は API が求める文字列に変換してください。入れ子や配列の値は対象外です。第3引数で取得列を指定できます。省略時は全列をキー順に返します。応答に本文がない場合は Empty です。
+
+```vb
+Dim changes As Object
+Set changes = CreateObject("Scripting.Dictionary")
+changes.Add "displayName", "作業用"
+rows = graph.Post("/me/mailFolders", changes, Array("id", "displayName"))
+
+' Excel の A2 に displayName、B2 に変更後の名前を入力する。
+rows = graph.Patch("/me/mailFolders/ID", Sheet1.Range("A2:B2"), Array("displayName"))
+Call graph.Delete("/me/mailFolders/ID")
+```
+
+## Host とファイル操作
+
+```vb
+Call graph.HostStart()
+If graph.IsAuthenticated() Then Debug.Print "ログイン済み"
+Call graph.HostStop()
+graph.TimeoutSeconds = 1800
+Call graph.Download("/me/drive/items/ID/content", "C:\Data\copy.bin", True)
+Call graph.Upload("/me/drive/root:/backup.bin:/createUploadSession", "C:\Data\copy.bin", "backup")
+```
+
+起動済みの Host には `graph.Mode = "host"` で接続します。HostStart と HostStop は成功後に Mode を切り替えます。Upload の第3引数に再開用の状態名、Download の第3引数に True を指定すると Direct の大容量転送になります。ファイル操作の引数に % と二重引用符は使えません。対象のファイルに必要なアクセス許可を先に取得してください。
+
+既存の文字列入力の Post・Patch、PutJson、AuthStatus、Delete、Host・ファイル操作は互換性のため従来の文字列を返します。上の例では副作用だけが必要な操作を Call で実行し、終了コードと VBA エラーで成否を判別します。

@@ -47,6 +47,9 @@ pub fn render(v: &J, fmt: &str) -> Result<String> {
         return Err(Error::input("table too large; use JSON"));
     }
     if fmt == "vba" {
+        if v == &J::Null {
+            return Ok(String::new());
+        }
         // WScript のパイプでは各セルを UTF-16 単位で ASCII 化し、区切り文字と Unicode を保つ。
         use std::fmt::Write;
         let mut out = String::new();
@@ -144,5 +147,6 @@ fn vba_rows() {
         render(&value, "vba").unwrap(),
         "u0061\tu0062\nu65E5D83DDE000009000D000A\tu\nu\tu003D0031"
     );
+    assert_eq!(render(&J::Null, "vba").unwrap(), "");
     assert_eq!(render(&obj!("value"=>J::Array(vec![])), "vba").unwrap(), "");
 }

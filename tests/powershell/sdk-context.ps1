@@ -1,10 +1,10 @@
-# Run in a fresh bundled pwsh. Only synthetic identities and an in-memory HTTP response.
+# 同梱の pwsh を新規起動し、架空の認証情報とメモリ内の HTTP 応答だけを使う。
 param([Parameter(Mandatory)][string]$Package,[string]$Worker = "$Package/backend/worker.ps1")
 $ErrorActionPreference = 'Stop'
 . $Worker
 Import-Module -Name "$Package/modules/Microsoft.Graph.Authentication/Microsoft.Graph.Authentication.psd1" -RequiredVersion 2.42.0
 
-# The SDK loads its Core assembly into an isolated assembly load context.
+# SDK は Core アセンブリを独立した読み込みコンテキストに配置する。
 $module = (Get-Command Get-MgContext).ImplementingType.Assembly
 $core = [AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'Microsoft.Graph.Authentication.Core' }
 $sessionType = $core.GetType('Microsoft.Graph.PowerShell.Authentication.GraphSession', $true)

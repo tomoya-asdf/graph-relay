@@ -53,3 +53,16 @@ PowerShell の入出力と期限管理は Tokio を使います。REST は Hyper
 `GRELAY_HOME` の upload ファイルには事前認証 URL、delta ファイルには次の取得位置を保存します。どちらも機密情報です。本人専用の設定ディレクトリを使い、ログ、バックアップ共有、問い合わせには含めないでください。Unix の新規状態ファイルは 0600、Windows は設定ディレクトリの ACL を継承します。中断した転送の不要な状態は宛先の確認後に削除してください。
 
 同期は出力に成功してからチェックポイントを更新します。途中終了で最終ページが重複する場合があります。Graph のホストとバージョンを検査し、再ログインで以前の取得位置を使えないようにします。取得したデータを外部で適用したことまでは確認しません。
+
+## コードの構成と検証範囲
+
+| 場所 | 主な責務 |
+| --- | --- |
+| grelay-cli/src/args.rs、settings.rs、calendar.rs | 引数検査、ログイン設定、地域別の検索期間 |
+| grelay-cli/src/office.rs、output.rs | Office の型付き入力と表形式出力。共通の Graph 要求へ変換し、通常の権限検査を適用 |
+| grelay-cli/src/jobs | 転送と同期。状態ファイル名の検査は jobs.rs、通常要求と差分取得の経路選択は main.rs の dispatch に集約 |
+| grelay-host/src/pool.rs、http/policy.rs | Worker の並列実行とクライアント別の REST 認可 |
+| xtask/src/testing.rs | テスト種別の選択、実認証テスト、Windows の Explorer 検査 |
+| tests/rust、tests/fixtures | 一時環境、モック、CLI・IPC・REST 統合試験、転送中断と再開、ベンチマーク。転送試験の HTTP 応答はメモリ内で生成 |
+| tests/powershell | PowerShell 固有のコマンドレット、SDK コンテキスト、モジュール展開・インポートの試験 |
+| tests/python | 標準ライブラリのみを使ったクライアント試験 |

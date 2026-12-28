@@ -54,13 +54,13 @@ jobs:
       - run: cargo xtask verify --lite
       - name: Check Lite and client ZIPs in Windows Explorer
         if: runner.os == 'Windows'
-        run: powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tests/windows-zip.ps1
+        run: cargo xtask test explorer
       - run: cargo xtask fetch
       - run: cargo xtask dist --offline --release
       - run: cargo xtask verify
       - name: Check full ZIP in Windows Explorer
         if: runner.os == 'Windows'
-        run: powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tests/windows-zip.ps1
+        run: cargo xtask test explorer
       - name: Check expanded package with no other Graph installation
         shell: pwsh
         run: |
@@ -81,7 +81,7 @@ jobs:
           & $exe auth status
           if ($LASTEXITCODE) { throw 'status failed' }
           $pwsh = if ($IsWindows) { "$dir/runtime/powershell/pwsh.exe" } else { "$dir/runtime/powershell/pwsh" }
-          & $pwsh -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File tests/sdk-context.ps1 -Package $dir
+          & $pwsh -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File tests/powershell/sdk-context.ps1 -Package $dir
           if ($LASTEXITCODE) { throw 'SDK context check failed' }
       - uses: actions/upload-artifact@v6
         with:
@@ -136,5 +136,14 @@ jobs:
         run: |
           awk -v tag="$GITHUB_REF_NAME" '/^## / { show = ($2 == tag); next } show' CHANGELOG.md > notes.md
           test -s notes.md
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file notes.md \
-            artifacts/*.zip artifacts/*.tar.gz artifacts/SHA256SUMS
+          # 古い実行を再試行しても別コミットの配布物を上書きしない。
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          test "$current" = "$(git rev-parse HEAD)"
+          packages=(artifacts/*.zip artifacts/*.tar.gz artifacts/SHA256SUMS)
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            test "$GITHUB_REF_NAME" = "v0.2.0"
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${packages[@]}"
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file notes.md "${packages[@]}"
+          fi

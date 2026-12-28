@@ -142,7 +142,7 @@ fn pipe(name: &str, security: &[u16], first: bool) -> Result<File> {
             descriptor: sd,
             inherit: 0,
         };
-        // PIPE_ACCESS_DUPLEX, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_REJECT_REMOTE_CLIENTS
+        // 双方向通信で最初のパイプだけを許可し、リモート接続を拒否する。
         let h = CreateNamedPipeW(
             wide.as_ptr(),
             if first { 0x80003 } else { 3 },
@@ -189,7 +189,7 @@ pub fn connect(dir: &Path) -> Result<File> {
     {
         return Err(Error::host());
     }
-    // SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION
+    // サーバーへの権限委譲は識別のみに制限する。
     Ok(OpenOptions::new()
         .read(true)
         .write(true)

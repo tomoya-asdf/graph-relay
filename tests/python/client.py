@@ -1,4 +1,4 @@
-"""Run after cargo build -p grelay-cli --bins --example mock."""
+"""CLI とモック Worker をビルドしてから実行する。"""
 import json
 import os
 from pathlib import Path
@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "clients" / "python"))
 from graphrelay import GraphRelayClient, GraphRelayError
 

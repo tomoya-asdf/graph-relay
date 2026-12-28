@@ -281,7 +281,7 @@ pub fn provision(stage: &Path, cache: &Path, offline: bool) -> Result<()> {
     )?;
     check(stage, true)
 }
-/// Called by explicit install and interactive CLI login only, never by REST.
+/// 明示的なインストールと対話ログイン時のみ実行する。REST 経由では起動しない。
 pub fn ensure(home: &Path, offline: bool) -> Result<()> {
     let base = root()?;
     if bundled(&base) {

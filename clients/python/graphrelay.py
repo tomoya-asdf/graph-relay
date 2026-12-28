@@ -1,4 +1,4 @@
-"""GraphRelay client for Python 3.10+. Only the standard library is required."""
+"""Python 3.10 以降の標準ライブラリだけで動作する GraphRelay クライアント。"""
 from __future__ import annotations
 
 import http.client
@@ -12,7 +12,7 @@ from urllib.parse import urlencode, quote
 
 
 class GraphRelayError(Exception):
-    """Relay failure. code uses the same categories as the CLI exit status."""
+    """中継処理の失敗。code は CLI の終了コードと同じ分類を使う。"""
 
     def __init__(self, code: int, message: str, data: Any = None):
         super().__init__(message)
@@ -37,7 +37,7 @@ def _home() -> Path:
 
 
 class GraphRelayClient:
-    """Use the CLI (direct/host) or an explicitly enabled loopback REST API."""
+    """CLI の Direct、Host または明示的に有効化したローカル REST API を使用する。"""
 
     def __init__(
         self,
@@ -103,7 +103,7 @@ class GraphRelayClient:
             headers["X-GraphRelay-Profile"] = self.profile
         if body is not None:
             headers["Content-Type"] = "application/json"
-        # HTTPConnection does not follow redirects or consult proxy variables.
+        # HTTPConnection はリダイレクトを追跡せず、プロキシ環境変数も参照しない。
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=self.timeout)
         try:
             connection.request("GET" if body is None else "POST", route, body, headers)

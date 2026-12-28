@@ -1,5 +1,6 @@
-#[path = "../crates/grelay-cli/examples/mock.rs"]
+mod benchmark;
 mod mock;
+mod transfer;
 use grelay_core::{J, obj};
 use std::{
     env, fs,
@@ -77,27 +78,22 @@ fn test_lite(app: &App) {
 }
 fn main() {
     if env::args().nth(1).as_deref() == Some("-NoLogo") {
+        if let Some(pwsh) = env::var_os("GRELAY_TRANSFER_FIXTURE") {
+            let status = Command::new(pwsh)
+                .args(env::args_os().skip(1))
+                .env_remove("PSModulePath")
+                .status()
+                .unwrap();
+            std::process::exit(status.code().unwrap_or(1))
+        }
         return mock::main();
     }
     let a = App::install();
-    if env::var_os("GRELAY_BENCH").is_some() {
-        a.ok(&["auth", "login", "--device-code"]);
-        a.ok(&["host", "start"]);
-        for mode in ["direct", "host"] {
-            let mut samples = Vec::new();
-            for _ in 0..21 {
-                let begin = std::time::Instant::now();
-                a.ok(&["get", "/me", "--mode", mode]);
-                samples.push(begin.elapsed().as_micros() as u64)
-            }
-            let cold = samples.remove(0);
-            samples.sort();
-            println!(
-                "{}",
-                obj!("mode"=>mode,"coldUs"=>cold,"medianUs"=>samples[10],"p95Us"=>samples[18])
-            );
-        }
-        return;
+    if let Ok(value) = env::var("GRELAY_BENCH") {
+        return benchmark::run(&a, value.parse().unwrap());
+    }
+    if let Some(pwsh) = env::var_os("GRELAY_TEST_PWSH") {
+        transfer::test(&pwsh);
     }
     std::thread::scope(|scope| {
         scope.spawn(|| test_lite(&a));
@@ -199,6 +195,37 @@ fn main() {
     let text = std::str::from_utf8(&rows.stdout).unwrap();
     assert_eq!(text.lines().count(), 2);
     assert!(text.contains("u65E5672C8A9E"));
+    for method in ["POST", "PUT", "PATCH", "DELETE"] {
+        let mut process = a
+            .cmd()
+            .args(["request", "--input", "vba", "--yes", "--non-interactive"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = format!("{method}\t002F006D0065");
+        if method != "DELETE" {
+            input.push_str("\r\n0061\ts65E5D83DDE00\r\n0062\tb1");
+        }
+        process
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let out = process.wait_with_output().unwrap();
+        assert!(out.status.success());
+        let reply = J::parse(std::str::from_utf8(&out.stdout).unwrap()).unwrap();
+        assert_eq!(reply["method"].s(), method);
+        if method == "DELETE" {
+            assert_eq!(reply["body"], J::Null)
+        } else {
+            assert_eq!(
+                J::parse(reply["body"].s()).unwrap(),
+                obj!("a"=>"日😀","b"=>true)
+            );
+        }
+    }
 
     assert_eq!(
         a.ok(&["get", "/page", "--all"])["value"]
@@ -263,7 +290,7 @@ fn main() {
     let path = a.dir.join("data/api-token.json");
     let key = J::parse(&fs::read_to_string(&path).unwrap()).unwrap();
     let token = key.s();
-    // A client with an incomplete header must not block other connections or IPC.
+    // ヘッダー送信中のクライアントが他の接続や IPC をブロックしないこと。
     let mut slow = TcpStream::connect(("127.0.0.1", port)).unwrap();
     slow.write_all(b"GET /health HTTP/1.1\r\n").unwrap();
     assert!(http(port, token, "", "").contains("200 OK"));
