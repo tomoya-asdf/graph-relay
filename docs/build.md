@@ -14,7 +14,7 @@ cargo xtask test
 
 依存を変更した場合は先に `cargo fetch` を実行し、更新された `Cargo.lock` をマニフェストと一緒にコミットしてください。CI は `--locked` で両者が一致するか確認します。
 
-開発用の単体 CLI と Lite 版は初回ログイン時にユーザー領域にランタイムを用意します。Windows は Windows SDK の rc.exe を使って `assets/GraphRelay.ico` とバージョン情報を EXE に埋め込みます。SDK が標準外の場所にある場合は環境変数 `RC` に rc.exe のパスを指定します。アイコンを再生成するときだけ `assets/export-icon.ps1` を使います。
+開発用の単体 CLI と Lite 版は初回ログイン時にユーザー領域にランタイムを用意します。Windows は Windows SDK の rc.exe を使って `crates/grelay-cli/assets/GraphRelay.ico` とバージョン情報を EXE に埋め込みます。SDK が標準外の場所にある場合は環境変数 `RC` に rc.exe のパスを指定します。アイコンを再生成するときだけ `crates/grelay-cli/assets/export-icon.ps1` を使います。
 
 ## 生成物
 
@@ -27,7 +27,7 @@ cargo xtask test
 | `cargo xtask verify [--lite]` | 対応する本体と clients のチェックサムを検証。展開した実行ファイルで同梱版は doctor、Lite は GET のドライランを実行 |
 | `cargo xtask clean` | 作業用 `target/relay-stage` を削除 |
 
-ビルドは各ネイティブ環境のリリース設定です。成果物は `dist/GraphRelay-0.1.0-[lite-]<rid>` と `dist/GraphRelay-0.1.0-clients` です。Windows は ZIP、他の OS は tar.gz で、それぞれ `.sha256` が付きます。再ビルド時に同名のアーカイブを更新します。
+ビルドは各ネイティブ環境のリリース設定です。成果物は `dist/GraphRelay-0.1.1-[lite-]<rid>` と `dist/GraphRelay-0.1.1-clients` です。Windows は ZIP、他の OS は tar.gz で、それぞれ `.sha256` が付きます。再ビルド時に同名のアーカイブを更新します。
 
 本体は実行ファイル、README、LICENSE と利用ガイドを収録します。同梱版には動作に必要なワーカー、モジュール、ランタイム、ハッシュ一覧、第三者の通知も入ります。クライアントは Python と VBA、サンプルは言語別フォルダに分けて clients アーカイブに収録します。開発用の Cargo プロジェクト、ビルドツール、テスト、ローカル設定は配布しません。
 
@@ -48,7 +48,7 @@ Windows では `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File te
 
 同梱版の作成時または Lite 版の初回準備時には GitHub Releases、PowerShell Gallery と各ダウンロード先への HTTPS 接続が必要です。curl、tar、Windows certutil / Linux sha256sum / macOS shasum を使用します。Windows では ZIP を扱える標準 tar.exe を利用します。
 
-1. `manifests/runtime.json` の固定バージョンと実行中の OS・CPU で [PowerShell 7.6.9 の公式アーカイブ](https://github.com/PowerShell/PowerShell/releases/tag/v7.6.9) を選択します。展開前に、リポジトリに記録した SHA-256 と照合します。
+1. `crates/grelay-core/powershell/runtime.json` の固定バージョンと実行中の OS・CPU で [PowerShell 7.6.9 の公式アーカイブ](https://github.com/PowerShell/PowerShell/releases/tag/v7.6.9) を選択します。展開前に、リポジトリに記録した SHA-256 と照合します。
 2. [Microsoft.Graph.Authentication 2.42.0](https://www.powershellgallery.com/packages/Microsoft.Graph.Authentication/2.42.0) の nupkg とメタデータを取得します。検証済みの PowerShell で PackageHash と SHA-512 を照合し、モジュールを展開してインポートと主要コマンドを確認します。
 3. Lite 版では `GRELAY_HOME` または各 OS の設定ディレクトリの `downloads` にキャッシュし、準備が成功したときだけ `backend-<バージョン>-<rid>-...` へ配置します。`runtime install --offline` には同じ OS・CPU の `cargo xtask fetch` が保存したランタイムアーカイブと `graph-2.42.0.xml`、`graph-2.42.0.nupkg` を使用できます。
 4. 同梱版では `manifest.json` にファイルごとの SHA-256 を収録します。実行時は常に同梱ディレクトリを優先します。
@@ -76,6 +76,6 @@ PowerShell には .NET が含まれます。Windows では同梱スクリプト�
 
 外部への再配布前に実際の成果物中の依存 DLL、著作権表示、第三者告知の完全性と自作部分の配布条件を確認してください。
 
-`.github/workflows/ci.yml` は6つのネイティブランナーで書式、Clippy、Cargo 依存の取得元とライセンス宣言、テスト、パッケージ生成、再展開後の確認を行う設定です。PR と main への push、手動実行、`v*` タグが対象です。タグの場合は全ビルド成功後に GitHub Releases へ登録します。利用可能な [GitHub ホステッドランナー](https://docs.github.com/actions/reference/runners/github-hosted-runners) はリポジトリ種別や契約に依存します。Microsoft アカウントの資格情報は CI に登録しません。
+`.github/workflows/ci.yml` は Windows と Ubuntu の x64・ARM64 の4環境で書式、Clippy、Cargo 依存の取得元とライセンス宣言、テスト、パッケージ生成、再展開後の確認を行う設定です。PR と main への push、手動実行、`v*` タグが対象です。タグの場合は全ビルド成功後に GitHub Releases へ登録します。利用可能な [GitHub ホステッドランナー](https://docs.github.com/actions/reference/runners/github-hosted-runners) はリポジトリ種別や契約に依存します。Microsoft アカウントの資格情報は CI に登録しません。
 
-macOS ARM64 は既定で `macos-26`、Intel は `macos-15-intel` を使用します。ランナーを確保できず開始前に失敗した場合は Actions で失敗したジョブを再実行してください。別の ARM64 イメージを使う場合は「Run workflow」で対象のブランチまたはタグを選び、`macos_arm` を切り替えます。再実行では元のコミットのワークフローが使われます。ブランチの実行は成果物の検証用で、Release は対象タグの実行で作成します。
+GitHub Releases には各環境の Lite 版と同梱版、共通の clients ZIP、全アーカイブの `SHA256SUMS` を掲載します。各 `.sha256` を集約し、公開前に `sha256sum --check --strict SHA256SUMS` を実行します。macOS のビルド用コードは残していますが、通常の CI とリリースの対象外です。

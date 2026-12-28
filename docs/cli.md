@@ -6,6 +6,10 @@ Lite 版は初回の `auth login` で必要なランタイムを自動取得し�
 
 ## 認証とプロファイル
 
+`auth login` は Microsoft.Graph.Authentication の `Connect-MgGraph` を呼び出します。`--device-code` は `-UseDeviceCode` を指定し、`--browser` は SDK の対話認証を使います。既存の認証を利用できるときはどちらも画面やコードを表示せずに完了することがあります。
+
+`auth login` と `auth status` の `context.requestedScopes` は接続時に指定したスコープです。`context.scopes` は `Get-MgContext` が返したスコープで、未取得の場合は空配列です。要求しただけでは権限の付与を確認できません。組織の情報が取得できず、本人を `/me` で照合した場合は `context.tenant` が `null` になることがあります。
+
 ログイン成功時の `context.accountSource` は `Account`、`HomeAccountId`、`GraphUserId` のいずれかです。`context.account` はその項目の値を返します。`GraphUserId` の場合、本人確認のたびに `GET /me?$select=id` を実行します。アカウント情報を照合できない場合は `error.data.field` に項目名だけを返します。
 
 `auth login --mode host --session-only --device-code` は起動済みの Host でプロセス内だけに認証を保持します。通常のログイン設定には保存されません。Direct や再起動した Host からは再利用できません。ログアウトも同じ Host で行ってください。ワーカー終了後のログアウトではローカルの関連付けだけを削除し、`localOnly:true` を返します。

@@ -218,7 +218,10 @@ fn verify(stage: &Path, dir: &Path, name: &str, lite: bool) -> Result<()> {
     Ok(())
 }
 fn main() -> Result<()> {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap();
     env::set_current_dir(repo)?;
     let args: Vec<_> = env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).unwrap_or("help");
@@ -299,7 +302,7 @@ fn main() -> Result<()> {
             "-NoProfile",
             "-NonInteractive",
             "-File",
-            "xtask/package.ps1",
+            "crates/xtask/package.ps1",
         ])
         .arg(&base)
         .arg(&target)

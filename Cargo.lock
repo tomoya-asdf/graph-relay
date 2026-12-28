@@ -89,7 +89,7 @@ checksum = "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e"
 
 [[package]]
 name = "grelay-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "grelay-core",
@@ -100,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "grelay-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "percent-encoding",
  "serde",
@@ -112,7 +112,7 @@ dependencies = [
 
 [[package]]
 name = "grelay-host"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "grelay-core",
  "http-body-util",
@@ -663,7 +663,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "grelay-core",
 ]

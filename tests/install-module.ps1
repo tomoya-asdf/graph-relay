@@ -4,9 +4,9 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = Join-Path ([IO.Path]::GetTempPath()) ("gr-module-" + [Guid]::NewGuid().ToString("N"))
 $fixture = Join-Path $root 'fixture'
 New-Item -ItemType Directory -Path $fixture | Out-Null
-$version = (Get-Content "$PSScriptRoot/../manifests/runtime.json" -Raw | ConvertFrom-Json).module
+$version = (Get-Content "$PSScriptRoot/../crates/grelay-core/powershell/runtime.json" -Raw | ConvertFrom-Json).module
 $installer = Join-Path $root 'install-module.ps1'
-Copy-Item -LiteralPath "$PSScriptRoot/../backend/powershell/install-module.ps1" -Destination $installer
+Copy-Item -LiteralPath "$PSScriptRoot/../crates/grelay-core/powershell/install-module.ps1" -Destination $installer
 $pkg = Join-Path $root "graph-$version.nupkg"
 $xml = Join-Path $root "graph-$version.xml"
 $exe = (Get-Process -Id $PID).Path

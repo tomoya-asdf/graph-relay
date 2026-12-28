@@ -4,7 +4,7 @@ Microsoft Graph を CLI、Excel・Access VBA、Python などから共通利用�
 
 ## Windows で始める
 
-OS と CPU に合う本体 ZIP を空のフォルダに展開し、そのフォルダで PowerShell を開きます。
+[Releases](https://github.com/tomoya-asdf/graph-relay/releases) から本体 ZIP を **1つ** ダウンロードし、空のフォルダに展開して PowerShell を開きます。一般的な Intel・AMD 搭載 PC では `lite-win-x64.zip` で終わるファイル、Windows on Arm では `lite-win-arm64.zip` で終わるファイルを選びます。初回の追加ダウンロードを避ける場合は `lite-` の付かない同梱版を使います。
 
 ```powershell
 .\grelay.exe --version
@@ -13,7 +13,7 @@ OS と CPU に合う本体 ZIP を空のフォルダに展開し、そのフォ�
 .\grelay.exe get /me
 ```
 
-Microsoft の認証ページを開き、自分の端末に表示されたコードを入力します。コードを他人に伝えないでください。ブラウザー認証は `.\grelay.exe auth login --browser` で選択できます。Linux・macOS では `./grelay` を使います。
+コードが表示されたら Microsoft の認証ページを開き、自分の端末に表示されたコードを入力します。コードを他人に伝えないでください。ブラウザー認証は `.\grelay.exe auth login --browser` で選択できます。Linux では `./grelay` を使います。
 
 ## ユーザー委任で利用する
 
@@ -25,7 +25,9 @@ GraphRelay はサインインしたユーザーの代わりに Microsoft Graph �
 .\grelay.exe get /me --query '$select=id,displayName'
 ```
 
-Windows の `--browser` では、[Microsoft Graph PowerShell の既定の動作](https://github.com/microsoftgraph/msgraph-sdk-powershell/blob/main/docs/authentication.md#web-account-manager-wam)により、Windows のアカウント選択画面が開く場合があります。成功すると `context.authType` に `Delegated` が表示されます。`context.account` と `context.scopes` でアカウントと権限を確認してください。
+Windows の `--browser` では、[Microsoft Graph PowerShell の既定の動作](https://github.com/microsoftgraph/msgraph-sdk-powershell/blob/main/docs/authentication.md#web-account-manager-wam)により、Windows のアカウント選択画面が開く場合があります。どちらの方式も [Connect-MgGraph](https://learn.microsoft.com/powershell/microsoftgraph/authentication-commands) のキャッシュを再利用できる場合は、画面やコードが表示されずに完了することがあります。
+
+`authenticated: true` は認証成功を示します。`context.requestedScopes` は要求した権限、`context.scopes` は SDK が返した権限です。SDK から権限の一覧を取得できない場合は `[]` と表示します。`User.Read` で自分の情報を読めるかは、上の `get /me` で確認できます。
 
 `context.accountSource` は本人確認に使った項目です。アカウント名が空の場合、`context.account` に Microsoft のアカウント識別子（`HomeAccountId`）を表示します。どちらも取得できない場合は、`User.Read` があるときだけ [自分のユーザー情報](https://learn.microsoft.com/graph/api/user-get) の ID（`GraphUserId`）を確認します。
 
@@ -95,6 +97,6 @@ cargo xtask dist --lite --offline
 cargo xtask verify --lite
 ```
 
-Windows x64 では `dist/GraphRelay-0.1.0-lite-win-x64.zip` と `dist/GraphRelay-0.1.0-clients.zip`、各 ZIP の SHA-256 ファイルが生成されます。公式配布元に接続できる環境では `cargo xtask dist` で同梱版を作成し、`cargo xtask verify` で確認できます。どちらの本体にも開発用プロジェクトやサンプルは含めません。
+Windows x64 では `dist/GraphRelay-0.1.1-lite-win-x64.zip` と `dist/GraphRelay-0.1.1-clients.zip`、各 ZIP の SHA-256 ファイルが生成されます。公式配布元に接続できる環境では `cargo xtask dist` で同梱版を作成し、`cargo xtask verify` で確認できます。どちらの本体にも開発用プロジェクトやサンプルは含めません。
 
 開発環境、テスト、配布物の構成については [ビルドと配布](docs/build.md) を参照してください。

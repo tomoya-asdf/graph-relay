@@ -72,7 +72,15 @@ function Get-Identity {
         default { Stop-Context 'Account' }
     }
     if ($account -isnot [string] -or [string]::IsNullOrWhiteSpace($account)) { Stop-Context $source }
-    return @{account=$account; accountSource=$source; tenant=$tenant; clientId=$c.ClientId; authType=[string]$c.AuthType; scopes=@($c.Scopes); cache=[string]$c.ContextScope}
+    # Some SDK contexts omit Scopes. Never report requested scopes as consented.
+    $scopes = @(foreach ($scope in $c.Scopes) {
+        if (![string]::IsNullOrWhiteSpace($scope)) { $scope }
+    })
+    return @{
+        account=$account; accountSource=$source; tenant=$tenant; clientId=$c.ClientId
+        authType=[string]$c.AuthType; cache=[string]$c.ContextScope
+        scopes=$scopes; requestedScopes=$script:requestedScopes
+    }
 }
 function Confirm-Identity($expected) {
     $c = Get-Identity
@@ -168,7 +176,8 @@ function Open-Session($p, $login) {
     $script:client = $null
     $script:authStage = 'context'
     $script:requestedTenant = $p.tenant
-    $script:allowProfileRead = $p.scopes -contains 'User.Read'
+    $script:requestedScopes = $params.Scopes
+    $script:allowProfileRead = $script:requestedScopes -contains 'User.Read'
     $script:accountSource = $p.accountSource
     $identity = Get-Identity
     if ($p.sessionOnly -and $identity.cache -ne 'Process') { Stop-Context 'ContextScope' }

@@ -6,9 +6,9 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
-const SPEC: &str = include_str!("../../../manifests/runtime.json");
-const WORKER: &[u8] = include_bytes!("../../../backend/powershell/worker.ps1");
-const INSTALL: &[u8] = include_bytes!("../../../backend/powershell/install-module.ps1");
+const SPEC: &str = include_str!("../powershell/runtime.json");
+const WORKER: &[u8] = include_bytes!("../powershell/worker.ps1");
+const INSTALL: &[u8] = include_bytes!("../powershell/install-module.ps1");
 const MODULE: &str = "modules/Microsoft.Graph.Authentication/Microsoft.Graph.Authentication.psd1";
 const SCRIPT: &str = "backend/worker.ps1";
 pub fn rid() -> Result<String> {

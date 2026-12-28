@@ -5,12 +5,6 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
-    inputs:
-      macos_arm:
-        description: macOS ARM64 runner
-        type: choice
-        default: macos-26
-        options: [macos-26, macos-15]
 
 permissions:
   contents: read
@@ -20,8 +14,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, windows-11-arm, ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, macos-arm64]
-    runs-on: ${{ matrix.os == 'macos-arm64' && (inputs.macos_arm || 'macos-26') || matrix.os }}
+        os: [windows-2025, windows-11-arm, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
@@ -105,7 +99,16 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+      - name: Verify packages and combine checksums
+        working-directory: artifacts
+        run: |
+          for package in *.zip *.tar.gz; do
+            cat "$package.sha256"
+          done > SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
       - name: Publish tag
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes artifacts/*
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            artifacts/*.zip artifacts/*.tar.gz artifacts/SHA256SUMS

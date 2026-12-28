@@ -4,11 +4,11 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    println!("cargo:rerun-if-changed=../../assets/GraphRelay.ico");
+    println!("cargo:rerun-if-changed=assets/GraphRelay.ico");
     println!("cargo:rerun-if-env-changed=RC");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let icon = out.join("GraphRelay.ico");
-    fs::copy("../../assets/GraphRelay.ico", icon).unwrap();
+    fs::copy("assets/GraphRelay.ico", icon).unwrap();
     let res = out.join("grelay.res");
     let version = env!("CARGO_PKG_VERSION");
     let numbers = version.replace('.', ",");

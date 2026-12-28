@@ -59,6 +59,9 @@ try {
         throw 'Unexpected /me identity'
     }
     $context.TenantId = $null
+    $context.Scopes = $null
+    $script:requestedScopes = @('User.Read')
+    $script:allowProfileRead = $true
     foreach ($flow in 'InteractiveBrowser','DeviceCode') {
         $context.TokenCredentialType = $flow
         $handler.Personal = $false
@@ -67,6 +70,7 @@ try {
         $handler.Personal = $true
         $identity = Get-Identity
         if ($null -ne $identity.tenant -or $identity.account -ne 'graph-user') { throw 'Missing personal account' }
+        if ($identity.scopes -isnot [array] -or $identity.scopes.Count -ne 0) { throw 'Unexpected SDK scopes' }
     }
 } finally { $http.Dispose() }
 Write-Output 'SDK context checks passed'

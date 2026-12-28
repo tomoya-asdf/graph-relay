@@ -1,7 +1,7 @@
 # No account, network or Graph module. Exercise the production PowerShell functions.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Net.Http
-. "$PSScriptRoot/../backend/powershell/worker.ps1"
+. "$PSScriptRoot/../crates/grelay-core/powershell/worker.ps1"
 $scopeExpected = 'CurrentUser'
 $authType = 'Delegated'
 $frames = [Collections.Generic.List[string]]::new()
@@ -25,6 +25,7 @@ function Connect-MgGraph {
 }
 $ctx = Open-Session ([pscustomobject]@{scopes=@('User.Read')}) $true
 if ($ctx.authType -ne 'Delegated') { throw 'missing delegated auth type' }
+if ($ctx.scopes.Count -ne 1 -or $ctx.scopes[0] -ne 'User.Read') { throw 'missing SDK scope' }
 $authType = 'AppOnly'
 $blocked = $false
 try { Get-Identity } catch { $blocked = $_.Exception.Message -eq 'context' }
@@ -93,6 +94,7 @@ function Test-AccountFallback {
     try { Get-Identity; throw 'empty Graph identity allowed' } catch { if ($_.Exception.Message -ne 'context') { throw } }
     $sample.TenantId = $null
     $sample.HomeAccountId = 'guest.other-directory'
+    $sample.Scopes = $null
     $lookup.id = 'verified-id'
     foreach ($device in $true,$false) {
         $options = @{scopes=@('User.Read');deviceCode=$device}
@@ -102,6 +104,16 @@ function Test-AccountFallback {
         try { Confirm-Identity $saved; throw 'tenant downgrade accepted' } catch { if ($_.Exception.Message -ne 'context') { throw } }
         $personal = Open-Session $options $true
         if ($null -ne $personal.tenant -or $personal.account -ne 'verified-id' -or $personal.accountSource -ne 'GraphUserId') { throw 'personal identity failed' }
+        foreach ($info in $personal,(Get-Identity),(Open-Session $options $false)) {
+            $json = ConvertTo-Json -InputObject $info -Depth 4 -Compress
+            if (!$json.Contains('"scopes":[]') -or !$json.Contains('"requestedScopes":["User.Read"]')) {
+                throw 'missing SDK scopes must stay separate from requested scopes'
+            }
+        }
+        $sample.Scopes = @($null,'User.Read',' ','Mail.Read')
+        $reported = Get-Identity
+        if (($reported.scopes -join ',') -ne 'User.Read,Mail.Read') { throw 'invalid SDK scopes' }
+        $sample.Scopes = $null
         $options.tenant = $lookup.tenant
         try { Open-Session $options $true; throw 'explicit tenant ignored' } catch { if ($_.Exception.Message -ne 'context') { throw } }
         $lookup.orgStatus = 200

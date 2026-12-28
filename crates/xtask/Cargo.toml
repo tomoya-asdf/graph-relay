@@ -6,6 +6,5 @@ version.workspace = true
 rust-version.workspace = true
 publish = false
 
-
 [dependencies]
-grelay-core = { path = "../crates/grelay-core" }
+grelay-core = { path = "../grelay-core" }
